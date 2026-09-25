@@ -1,0 +1,4 @@
+/DC1/vm/Misc/VM-runner03
+/DC1/vm/Misc/VM-pgmain
+/DC1/vm/Old/legacy-ftp
+/DC1/vm/Templates/tpl-rocky9

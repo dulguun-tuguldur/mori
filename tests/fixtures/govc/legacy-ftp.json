@@ -1,0 +1,1 @@
+{"virtualMachines":[{"self":{"type":"VirtualMachine","value":"vm-104"},"parent":{"type":"Folder","value":"group-v30"},"name":"legacy-ftp","config":{"template":false},"runtime":{"powerState":"poweredOff"},"guest":{"toolsRunningStatus":"guestToolsNotRunning","hostName":"localhost.localdomain"}}]}

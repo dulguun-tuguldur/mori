@@ -1,0 +1,1 @@
+{"virtualMachines":[{"self":{"type":"VirtualMachine","value":"vm-102"},"parent":{"type":"Folder","value":"group-v22"},"name":"VM-pgmain","config":{"template":false},"runtime":{"powerState":"poweredOn"},"guest":{"toolsRunningStatus":"guestToolsRunning","ipAddress":"10.10.30.11","hostName":"pg-main-1.ipa.internal","net":[{"network":"VM Network","ipAddress":["10.10.30.11"]}]}}]}

@@ -1,0 +1,1 @@
+{"virtualMachines":[{"self":{"type":"VirtualMachine","value":"vm-900"},"parent":{"type":"Folder","value":"group-v40"},"name":"tpl-rocky9","config":{"template":true},"runtime":{"powerState":"poweredOff"},"guest":{}}]}
