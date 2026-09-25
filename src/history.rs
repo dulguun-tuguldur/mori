@@ -57,6 +57,13 @@ impl History {
         usage.last_used = Some(now);
     }
 
+    /// Adds usage recorded elsewhere (shell history), keeping the later `last_used`.
+    pub fn add_usage(&mut self, host_id: &str, usage: Usage) {
+        let entry = self.entries.entry(host_id.to_string()).or_default();
+        entry.count += usage.count;
+        entry.last_used = entry.last_used.max(usage.last_used);
+    }
+
     pub fn usage(&self, host_id: &str) -> Option<&Usage> {
         self.entries.get(host_id)
     }
@@ -137,6 +144,35 @@ mod tests {
         history.record("A", now);
         history.record("A", now);
         assert_eq!(history.usage("A"), Some(&usage(2, "2026-09-25T12:00:00Z")));
+    }
+
+    #[test]
+    fn add_usage_sums_counts_and_keeps_later_time() {
+        let mut history = History::default();
+        history.record("A", at("2026-09-25T12:00:00Z"));
+        history.add_usage(
+            "A",
+            Usage {
+                count: 5,
+                last_used: Some(at("2026-09-01T00:00:00Z")),
+            },
+        );
+        assert_eq!(history.usage("A"), Some(&usage(6, "2026-09-25T12:00:00Z")));
+
+        history.add_usage(
+            "B",
+            Usage {
+                count: 2,
+                last_used: None,
+            },
+        );
+        assert_eq!(
+            history.usage("B"),
+            Some(&Usage {
+                count: 2,
+                last_used: None
+            })
+        );
     }
 
     #[test]

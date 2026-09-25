@@ -21,6 +21,7 @@ use crate::sshconfig;
 use crate::store::{Inventory, write_atomic};
 use crate::tui::app::App;
 use crate::tui::run::{self as tui_run, Outcome};
+use crate::zsh_history;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -79,6 +80,15 @@ pub enum Command {
         #[arg(long)]
         output: Option<PathBuf>,
     },
+    /// Seed connection history from past ssh commands in zsh history
+    ImportHistory {
+        /// History file [default: ~/.zsh_history]
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Show what would be counted without writing anything
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 struct Env {
@@ -111,6 +121,7 @@ pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(Command::Pick { query }) => pick(&env, &query.join(" ")),
         Some(Command::Prune { source, yes }) => prune_hosts(env, source.as_deref(), yes),
         Some(Command::ExportSshConfig { output }) => export_ssh_config(&env, output),
+        Some(Command::ImportHistory { file, dry_run }) => import_history(&env, file, dry_run),
         None if cli.query == ["-"] => connect_last(&env),
         None if cli.query.is_empty() && interactive() => tui(&env, "", false),
         None if cli.query.is_empty() => list(&env, "", false),
@@ -368,6 +379,63 @@ fn export_ssh_config(env: &Env, output: Option<PathBuf>) -> anyhow::Result<ExitC
             "To use these names, add this line near the top of ~/.ssh/config, before any Host line:\n    Include ~/.ssh/config.d/mori"
         );
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// How many hosts and unmatched destinations import-history lists.
+const HISTORY_REPORT_LIMIT: usize = 10;
+
+fn import_history(env: &Env, file: Option<PathBuf>, dry_run: bool) -> anyhow::Result<ExitCode> {
+    let path = match file {
+        Some(path) => path,
+        None => home_dir()?.join(".zsh_history"),
+    };
+    // zsh stores non-ASCII bytes in its own encoding; lossy reading keeps the rest usable.
+    let bytes =
+        std::fs::read(&path).with_context(|| format!("failed to read {}", path.display()))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let entries: Vec<zsh_history::Entry> =
+        text.lines().filter_map(zsh_history::parse_line).collect();
+    let tally = zsh_history::tally(&env.inventory.hosts, &entries);
+
+    let matched_commands: u32 = tally.matched.values().map(|u| u.count).sum();
+    let unmatched_commands: u32 = tally.unmatched.values().sum();
+    println!(
+        "{} ssh commands in {}: {matched_commands} matched {} hosts, {unmatched_commands} unmatched.",
+        entries.len(),
+        path.display(),
+        tally.matched.len()
+    );
+    let mut top: Vec<(&String, u32)> = tally.matched.iter().map(|(id, u)| (id, u.count)).collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    for (id, count) in top.iter().take(HISTORY_REPORT_LIMIT) {
+        if let Some(host) = env.inventory.hosts.iter().find(|h| &h.id == *id) {
+            println!(
+                "  {count:>4}×  {}",
+                host.display_name(&env.config.strip_domains)
+            );
+        }
+    }
+    if !tally.unmatched.is_empty() {
+        let mut unmatched: Vec<(&String, &u32)> = tally.unmatched.iter().collect();
+        unmatched.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        let listed: Vec<String> = unmatched
+            .iter()
+            .take(HISTORY_REPORT_LIMIT)
+            .map(|(dest, count)| format!("{dest} ({count})"))
+            .collect();
+        println!("Not in the inventory: {}", listed.join(", "));
+    }
+    if dry_run {
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let mut history = load_history(&env.paths);
+    for (id, usage) in tally.matched {
+        history.add_usage(&id, usage);
+    }
+    history.save(&env.paths.history_file())?;
+    println!("Updated {}.", env.paths.history_file().display());
     Ok(ExitCode::SUCCESS)
 }
 

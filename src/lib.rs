@@ -14,3 +14,4 @@ pub mod sshconfig;
 pub mod store;
 pub mod tags;
 pub mod tui;
+pub mod zsh_history;
