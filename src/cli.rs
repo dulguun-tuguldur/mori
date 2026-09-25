@@ -244,10 +244,11 @@ fn connect(env: &Env, host: &Host) -> anyhow::Result<ExitCode> {
 
 /// A corrupt history file must not block connecting; warn and start fresh.
 fn load_history(paths: &Paths) -> History {
-    History::load(&paths.history_file()).unwrap_or_else(|err| {
-        eprintln!("mori: warning: {err:#}; starting with empty history");
-        History::default()
-    })
+    let (history, warning) = History::load_or_empty(&paths.history_file());
+    if let Some(warning) = warning {
+        eprintln!("mori: warning: {warning}");
+    }
+    history
 }
 
 #[cfg(test)]

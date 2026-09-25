@@ -34,6 +34,18 @@ impl History {
         serde_json::from_str(&text).with_context(|| format!("failed to parse {}", path.display()))
     }
 
+    /// Loads history, falling back to empty history if the file is corrupt.
+    /// Returns the warning to show in that case: lost counts must never block connecting.
+    pub fn load_or_empty(path: &Path) -> (History, Option<String>) {
+        match History::load(path) {
+            Ok(history) => (history, None),
+            Err(err) => (
+                History::default(),
+                Some(format!("{err:#}; starting with empty history")),
+            ),
+        }
+    }
+
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         let text = serde_json::to_string_pretty(self).expect("history is always serializable");
         write_atomic(path, &text)
@@ -162,5 +174,22 @@ mod tests {
         let path = dir.path().join("history.json");
         std::fs::write(&path, "{not json").unwrap();
         assert!(History::load(&path).is_err());
+    }
+
+    #[test]
+    fn load_or_empty_warns_on_corrupt_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.json");
+        std::fs::write(&path, "{not json").unwrap();
+        let (history, warning) = History::load_or_empty(&path);
+        assert_eq!(history, History::default());
+        assert!(warning.unwrap().contains("starting with empty history"));
+    }
+
+    #[test]
+    fn load_or_empty_is_silent_when_file_is_missing() {
+        let (history, warning) = History::load_or_empty(Path::new("/nonexistent/history.json"));
+        assert_eq!(history, History::default());
+        assert_eq!(warning, None);
     }
 }
