@@ -1,7 +1,7 @@
 // ABOUTME: Command-line interface: argument definitions and subcommand dispatch.
-// ABOUTME: Glues config, store, import, search, history, and launch together.
+// ABOUTME: Glues config, store, import, search, history, launch, and the TUI together.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -9,13 +9,15 @@ use anyhow::{Context, anyhow, bail};
 use chrono::{DateTime, Utc};
 use clap::{Parser, Subcommand};
 
-use crate::config::{Config, Paths};
+use crate::config::{Config, LaunchMode, Paths};
 use crate::history::History;
 use crate::import::{merge, parse, report};
-use crate::launch::{exec_ssh, ssh_args, ssh_binary};
+use crate::launch::{exec_ssh, in_tmux, open_tmux_window, ssh_args, ssh_binary};
 use crate::model::Host;
 use crate::search::{MatchMode, Query, parse_query, search};
 use crate::store::Inventory;
+use crate::tui::app::App;
+use crate::tui::run::{self as tui_run, Outcome};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -27,7 +29,8 @@ use crate::store::Inventory;
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
-    /// Search terms; connects when exactly one host matches. "-" reconnects to the last host.
+    /// Search terms; connects when exactly one host matches, otherwise opens the TUI.
+    /// "-" reconnects to the last host.
     pub query: Vec<String>,
 }
 
@@ -53,6 +56,8 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Choose a host in the TUI and print its ssh command instead of running it
+    Pick { query: Vec<String> },
 }
 
 struct Env {
@@ -81,7 +86,9 @@ pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             yes,
         }) => import(env, &file, &source, dry_run, yes),
         Some(Command::List { query, json }) => list(&env, &query.join(" "), json),
+        Some(Command::Pick { query }) => pick(&env, &query.join(" ")),
         None if cli.query == ["-"] => connect_last(&env),
+        None if cli.query.is_empty() && interactive() => tui(&env, "", false),
         None if cli.query.is_empty() => list(&env, "", false),
         None => connect_query(&env, &cli.query.join(" ")),
     }
@@ -199,11 +206,12 @@ fn connect_query(env: &Env, query: &str) -> anyhow::Result<ExitCode> {
         env.now,
     );
     match results.as_slice() {
+        [host] => connect(env, host),
+        _ if interactive() => tui(env, query, false),
         [] => {
             eprintln!("mori: no hosts match {query:?}");
             Ok(ExitCode::FAILURE)
         }
-        [host] => connect(env, host),
         many => {
             eprintln!(
                 "mori: {} hosts match {query:?}; be more specific:",
@@ -238,8 +246,53 @@ fn connect(env: &Env, host: &Host) -> anyhow::Result<ExitCode> {
     history.retain_hosts(|id| env.inventory.hosts.iter().any(|h| h.id == id));
     history.save(&env.paths.history_file())?;
 
+    if env.config.launch_mode == LaunchMode::Tmux && in_tmux() {
+        open_tmux_window(&host.display_name(&env.config.strip_domains), &args)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let err = exec_ssh(&args);
     Err(anyhow!(err).context(format!("failed to start {:?}", ssh_binary())))
+}
+
+/// The TUI is used only when stdin is a terminal, so scripts and pipes get plain output.
+fn interactive() -> bool {
+    std::io::stdin().is_terminal()
+}
+
+fn pick(env: &Env, query: &str) -> anyhow::Result<ExitCode> {
+    if !interactive() {
+        bail!("mori pick needs a terminal on stdin");
+    }
+    tui(env, query, true)
+}
+
+fn tui(env: &Env, query: &str, pick: bool) -> anyhow::Result<ExitCode> {
+    let (history, warning) = History::load_or_empty(&env.paths.history_file());
+    let mut app = App::new(
+        env.inventory.clone(),
+        history,
+        env.config.strip_domains.clone(),
+        in_tmux(),
+        env.now,
+        query,
+    );
+    if let Some(warning) = warning {
+        app.set_status(warning);
+    }
+    let ctx = tui_run::Context {
+        paths: &env.paths,
+        config: &env.config,
+        pick,
+    };
+    match tui_run::run(app, &ctx)? {
+        Outcome::Picked(command) => {
+            println!("{command}");
+            Ok(ExitCode::SUCCESS)
+        }
+        // Esc in pick mode exits non-zero so a shell widget knows nothing was chosen.
+        Outcome::Quit if pick => Ok(ExitCode::FAILURE),
+        Outcome::Quit => Ok(ExitCode::SUCCESS),
+    }
 }
 
 /// A corrupt history file must not block connecting; warn and start fresh.
@@ -297,6 +350,14 @@ mod tests {
                 assert_eq!(query, vec!["env:prod"]);
                 assert!(json);
             }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pick_subcommand_with_query() {
+        match parse(&["pick", "pg", "prod"]).command {
+            Some(Command::Pick { query }) => assert_eq!(query, vec!["pg", "prod"]),
             other => panic!("unexpected {other:?}"),
         }
     }
