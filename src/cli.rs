@@ -17,7 +17,8 @@ use crate::launch::{exec_ssh, in_tmux, open_tmux_window, ssh_args, ssh_binary};
 use crate::model::Host;
 use crate::prune;
 use crate::search::{MatchMode, Query, parse_query, search};
-use crate::store::Inventory;
+use crate::sshconfig;
+use crate::store::{Inventory, write_atomic};
 use crate::tui::app::App;
 use crate::tui::run::{self as tui_run, Outcome};
 
@@ -72,6 +73,12 @@ pub enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// Write named hosts as ssh_config Host blocks, so the names work in ssh, scp, rsync
+    ExportSshConfig {
+        /// File to write, or "-" for stdout [default: ~/.ssh/config.d/mori]
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
 }
 
 struct Env {
@@ -103,6 +110,7 @@ pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(Command::List { query, json }) => list(&env, &query.join(" "), json),
         Some(Command::Pick { query }) => pick(&env, &query.join(" ")),
         Some(Command::Prune { source, yes }) => prune_hosts(env, source.as_deref(), yes),
+        Some(Command::ExportSshConfig { output }) => export_ssh_config(&env, output),
         None if cli.query == ["-"] => connect_last(&env),
         None if cli.query.is_empty() && interactive() => tui(&env, "", false),
         None if cli.query.is_empty() => list(&env, "", false),
@@ -330,6 +338,37 @@ fn connect(env: &Env, host: &Host) -> anyhow::Result<ExitCode> {
     }
     let err = exec_ssh(&args);
     Err(anyhow!(err).context(format!("failed to start {:?}", ssh_binary())))
+}
+
+fn home_dir() -> anyhow::Result<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| anyhow!("HOME is not set"))
+}
+
+fn export_ssh_config(env: &Env, output: Option<PathBuf>) -> anyhow::Result<ExitCode> {
+    let export = sshconfig::render(&env.inventory.hosts, env.config.default_user.as_deref());
+    for reason in &export.skipped {
+        eprintln!("mori: skipped {reason}");
+    }
+    if output.as_deref() == Some(Path::new("-")) {
+        print!("{}", export.text);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let home = home_dir()?;
+    let path = output.unwrap_or_else(|| home.join(".ssh").join("config.d").join("mori"));
+    write_atomic(&path, &export.text)?;
+    let plural = if export.count == 1 { "" } else { "s" };
+    println!("Wrote {} host{plural} to {}.", export.count, path.display());
+
+    let ssh_config = std::fs::read_to_string(home.join(".ssh").join("config")).unwrap_or_default();
+    if !sshconfig::has_include(&ssh_config) {
+        println!(
+            "To use these names, add this line near the top of ~/.ssh/config, before any Host line:\n    Include ~/.ssh/config.d/mori"
+        );
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// The TUI is used only when stdin is a terminal, so scripts and pipes get plain output.
