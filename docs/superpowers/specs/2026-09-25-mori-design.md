@@ -158,16 +158,22 @@ JSON: an array of objects with the same fields.
 ### Commands
 
 ```
-mori import <file> --source <label> [--dry-run] [--yes]
+mori import <file> --source <label> [--dry-run] [--yes] [--update-only]
 ```
 
-1. Parse the file into source records.
+1. Parse the file into source records. A file with no records is refused: an
+   empty export almost always means the exporter failed, and importing it
+   would mark every host from that source as missing.
 2. Build a merge plan (pure function, see below).
 3. Print a summary: `+87 new  ~12 updated  3 missing  1 conflict`, followed
    by per-host detail for updated, missing, and conflict entries.
 4. With `--dry-run`, stop. Otherwise prompt `Apply? [y/N]` (skipped with
    `--yes`).
 5. On apply: write `hosts.toml.bak`, then write the new `hosts.toml`.
+
+`--update-only` drops the plan's new records (reported as skipped). It is for
+weak sources such as NetBox: they enrich hosts that already exist (role tags)
+without adding address-less hosts that only they know about.
 
 ### Matching
 
@@ -209,27 +215,43 @@ host with a fresh `id`.
 - Gone hosts are shown dimmed with a `gone` marker and
   match the `is:gone` filter.
 - They are never deleted automatically.
-- `mori prune [--source <label>]` lists stale hosts and deletes them after
-  a `[y/N]` confirmation.
+- `mori prune [--source <label>] [--yes]` lists stale hosts and deletes them
+  after a `[y/N]` confirmation, writing `hosts.toml.bak` first.
+  - Without `--source`: only hosts that **every** one of their sources
+    dropped. A VM NetBox forgot but vSphere still lists is kept. Hosts with no
+    sources (added by hand) are never pruned.
+  - With `--source X`: hosts that X dropped, even if other sources still list
+    them.
+  - The summary mentions hosts gone from only some sources, pointing to
+    `--source`.
 
 ### Exporter scripts
 
-Shipped in the repo under `exporters/` as plain, editable shell scripts that
-print the generic format to stdout. Each script keeps its data transform in a
-`jq` filter file so the transform can be tested against fixture JSON without
-the real service.
+Shipped in the repo under `exporters/` as plain, editable POSIX sh scripts
+that print the generic format (JSON) to stdout, with progress on stderr. Each
+script keeps its data transform in a `jq` filter file. Both refuse to print an
+empty export and exit non-zero on any upstream failure, so a broken export can
+never be imported by accident. Tests run the real scripts against fake `govc`
+and `curl` placed first on `PATH`.
 
-- `exporters/vsphere.sh` — uses `govc` + `jq`. Emits VM moref (`key`), VM name,
-  first guest IPv4, guest hostname (as `fqdn`), and inventory folder.
-- `exporters/freeipa.sh` — uses `ipa host-find --all --sizelimit=0` (or the
-  JSON-RPC API) + `jq`. `key` = FQDN; hostgroups become `hostgroup:<name>`
-  tags.
-- `exporters/netbox.sh` — uses `curl` against
-  `/api/virtualization/virtual-machines/?limit=0` with a token from
-  `NETBOX_TOKEN`. Emits id, name, primary IPv4 (without prefix length), and
-  role as a `role:<slug>` tag.
+- `exporters/vsphere.sh [inventory-path]`: `govc` + `jq`, configured through
+  `GOVC_URL`, `GOVC_USERNAME`, `GOVC_PASSWORD` (prompted for on a terminal if
+  unset), and `GOVC_INSECURE`. Lists VM paths with `govc find`, then reads
+  each with `govc vm.info -json`, because vm.info doesn't report the folder.
+  Emits the moref (`key`), VM name, the first IPv4 among the guest addresses,
+  the guest hostname as `fqdn` (only if it contains a dot and isn't
+  `localhost…`), the folder, and a `power:off` tag for powered-off VMs.
+  Templates are skipped.
+- `exporters/netbox.sh`: `curl` + `jq` against
+  `/api/virtualization/virtual-machines/`, following `next` links. The token
+  (`NETBOX_TOKEN`) is sent on curl's stdin (`-H @-`), never in the arguments,
+  so it doesn't show in `ps`. `nbt_…` tokens are sent as `Bearer`, others as
+  `Token`. Emits the id, name, primary IP (IPv4 preferred, prefix length
+  removed), and the role as `role:<slug>`. Import it with `--update-only`.
+- No FreeIPA exporter: vSphere guest hostnames already provide the FQDNs, and
+  FreeIPA hostgroups are sparse (Doc's decision).
 
-Typical use: `exporters/vsphere.sh > /tmp/vs.csv && mori import /tmp/vs.csv --source vsphere`.
+Typical use: `exporters/vsphere.sh > vms.json && mori import vms.json --source vsphere`.
 
 ### History seed
 
@@ -242,8 +264,11 @@ mori import-history [--file ~/.zsh_history] [--dry-run]
 - Supports plain and zsh extended-history format (`: <epoch>:<dur>;<cmd>`).
   Plain lines without timestamps count toward `count` but do not set
   `last_used`.
-- Matches each destination to a host by IP, FQDN, short hostname, or `name`.
-  Unmatched destinations are listed in the summary.
+- Destinations that can't be known (`$HOST`, quotes, globs) are ignored.
+- Matches each destination to exactly one host by connect target, IP, FQDN,
+  or any name. Failing that, it tries the FQDN's short name. A destination
+  matching several hosts counts for none. Unmatched destinations are listed
+  in the summary (most frequent first).
 - Adds to existing history counts; `last_used` takes the maximum.
 
 ## Search
@@ -405,10 +430,10 @@ host. "connect" is preselected, so `⏎ ⏎` connects.
 mori                           # open TUI (without a terminal on stdin: same as `mori list`)
 mori <query…>                  # exactly one match → connect; else TUI prefiltered
 mori -                         # reconnect to the most recently used host
-mori import <file> --source <label> [--dry-run] [--yes]
+mori import <file> --source <label> [--dry-run] [--yes] [--update-only]
 mori import-history [--file <path>] [--dry-run]
-mori prune [--source <label>]
-mori export-ssh-config [--output <path>]   # default ~/.ssh/config.d/mori
+mori prune [--source <label>] [--yes]
+mori export-ssh-config [--output <path>|-]   # default ~/.ssh/config.d/mori
 mori list [<query…>] [--json]  # print matches, for scripting
 mori pick [<query…>]           # TUI; prints chosen ssh command instead of running it
 mori init zsh [--key <key>]    # print zle widget + bindkey for .zshrc
@@ -425,13 +450,16 @@ Typing `pg prod` then `⏎ ⏎` is equivalent to running `mori pg prod`.
 - The widget runs `mori pick [query…]`: the TUI with its input and output on
   `/dev/tty`. On connect, instead of launching ssh itself, `pick` prints the
   ssh command line to stdout and exits 0. Esc exits 1 and prints nothing.
+- The widget runs `command mori pick -- ${=BUFFER} </dev/tty`. mori's input
+  then comes from `/dev/tty`, which on macOS needs crossterm's `use-dev-tty`
+  feature (the default kqueue backend can't poll `/dev/tty`).
 - The widget places the printed command in `BUFFER` and runs `accept-line`,
   so the ssh command lands in shell history (`!!` and `^r` work on it).
 - The widget passes the current command-line text as the initial query.
 - Recording history (frecency) happens in `pick`, same as a direct connect.
 - Keys to avoid by default: `^s` (XON/XOFF flow control) and `^h` (Backspace
   in many terminals). Default: `^g`.
-- Delivered after the TUI (Plan 2 adds `pick`; Plan 3 adds `init zsh`).
+- zsh only; other shells are rejected by the argument parser.
 
 ## ssh_config export
 
@@ -443,7 +471,9 @@ Host gitlab-runner-3
     HostName runner3.ipa.internal
 ```
 
-`User` and `Port` lines are included when set on the host. The user adds
+`User` (the host's user, else `default_user`) and `Port` lines are included
+when set. Duplicate names keep the first host and warn. `--output -` prints to
+stdout instead of writing the file. The user adds
 `Include ~/.ssh/config.d/mori` to their `~/.ssh/config` once; mori prints this
 hint if the include line is not found. Hosts whose `name` contains whitespace
 or ssh_config wildcard characters (`*`, `?`, `!`) are skipped with a warning.
