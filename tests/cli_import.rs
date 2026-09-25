@@ -118,3 +118,37 @@ fn corrupt_inventory_is_never_overwritten() {
         .stderr(contains("hosts.toml"));
     assert_eq!(std::fs::read_to_string(&hosts).unwrap(), "[[host]\nbroken");
 }
+
+#[test]
+fn empty_file_is_rejected() {
+    let env = TestEnv::new();
+    env.import("vsphere.csv", "vsphere");
+    let before = env.hosts_toml();
+    let empty = env.path("empty.csv");
+    std::fs::write(&empty, "key,name,ip\n").unwrap();
+    env.cmd()
+        .args(["import", "--yes", "--source", "vsphere"])
+        .arg(&empty)
+        .assert()
+        .failure()
+        .stderr(contains(
+            "contains no records; importing it would mark every vsphere host missing",
+        ));
+    assert_eq!(env.hosts_toml(), before);
+}
+
+#[test]
+fn update_only_enriches_existing_hosts_and_skips_new_ones() {
+    let env = TestEnv::new();
+    env.import("vsphere.csv", "vsphere");
+    env.cmd()
+        .args(["import", "--yes", "--update-only", "--source", "netbox"])
+        .arg(fixture("netbox-extra.csv"))
+        .assert()
+        .success()
+        .stdout(contains("+0 new  ~3 updated  0 missing  0 conflicts"))
+        .stdout(contains("(1 new record skipped: --update-only)"));
+    assert_eq!(env.hosts_toml().matches("[[host]]").count(), 4);
+    assert!(!env.hosts_toml().contains("decommissioned-box"));
+    assert_eq!(env.hosts_toml().matches("[host.src.netbox]").count(), 3);
+}

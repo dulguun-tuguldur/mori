@@ -48,6 +48,9 @@ pub enum Command {
         /// Apply without asking for confirmation
         #[arg(long)]
         yes: bool,
+        /// Only update existing hosts; records that would create new hosts are skipped
+        #[arg(long)]
+        update_only: bool,
     },
     /// Print hosts matching a query, best first
     List {
@@ -84,7 +87,8 @@ pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             source,
             dry_run,
             yes,
-        }) => import(env, &file, &source, dry_run, yes),
+            update_only,
+        }) => import(env, &file, &source, dry_run, yes, update_only),
         Some(Command::List { query, json }) => list(&env, &query.join(" "), json),
         Some(Command::Pick { query }) => pick(&env, &query.join(" ")),
         None if cli.query == ["-"] => connect_last(&env),
@@ -100,14 +104,32 @@ fn import(
     label: &str,
     dry_run: bool,
     yes: bool,
+    update_only: bool,
 ) -> anyhow::Result<ExitCode> {
     validate_label(label)?;
     let records = parse::parse_file(file)?;
-    let plan = merge::plan(&env.inventory.hosts, &records, label);
+    // An empty export usually means the exporter failed; importing it would
+    // mark every host from this source as missing.
+    if records.is_empty() {
+        bail!(
+            "{} contains no records; importing it would mark every {label} host missing",
+            file.display()
+        );
+    }
+    let mut plan = merge::plan(&env.inventory.hosts, &records, label);
+    let skipped = if update_only {
+        std::mem::take(&mut plan.new).len()
+    } else {
+        0
+    };
     println!(
         "{}",
         report::render(&plan, &env.inventory.hosts, &env.config.strip_domains)
     );
+    if skipped > 0 {
+        let plural = if skipped == 1 { "" } else { "s" };
+        println!("  ({skipped} new record{plural} skipped: --update-only)");
+    }
     if dry_run {
         return Ok(ExitCode::SUCCESS);
     }
@@ -333,11 +355,13 @@ mod tests {
                 source,
                 dry_run,
                 yes,
+                update_only,
             }) => {
                 assert_eq!(file, PathBuf::from("vs.csv"));
                 assert_eq!(source, "vsphere");
                 assert!(dry_run);
                 assert!(!yes);
+                assert!(!update_only);
             }
             other => panic!("unexpected {other:?}"),
         }
