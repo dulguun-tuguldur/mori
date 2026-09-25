@@ -395,7 +395,28 @@ mori import-history [--file <path>] [--dry-run]
 mori prune [--source <label>]
 mori export-ssh-config [--output <path>]   # default ~/.ssh/config.d/mori
 mori list [<query…>] [--json]  # print matches, for scripting
+mori pick [<query…>]           # TUI; prints chosen ssh command instead of running it
+mori init zsh [--key <key>]    # print zle widget + bindkey for .zshrc
 ```
+
+## Shell keybinding
+
+Goal: a key such as `^g` opens mori from any prompt, like fzf's `^t` / `^r`.
+Typing `pg prod` then `⏎ ⏎` is equivalent to running `mori pg prod`.
+
+- `mori init zsh` prints a zle widget and a `bindkey` line; the user adds
+  `eval "$(mori init zsh)"` to `.zshrc`. The key is configurable:
+  `mori init zsh --key '^g'`.
+- The widget runs `mori pick [query…]`: the TUI with its input and output on
+  `/dev/tty`. On connect, instead of launching ssh itself, `pick` prints the
+  ssh command line to stdout and exits 0. Esc exits 1 and prints nothing.
+- The widget places the printed command in `BUFFER` and runs `accept-line`,
+  so the ssh command lands in shell history (`!!` and `^r` work on it).
+- The widget passes the current command-line text as the initial query.
+- Recording history (frecency) happens in `pick`, same as a direct connect.
+- Keys to avoid by default: `^s` (XON/XOFF flow control) and `^h` (Backspace
+  in many terminals). Default: `^g`.
+- Delivered after the TUI (Plan 2 adds `pick`; Plan 3 adds `init zsh`).
 
 ## ssh_config export
 
