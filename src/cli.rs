@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, anyhow, bail};
 use chrono::{DateTime, Utc};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::config::{Config, LaunchMode, Paths};
 use crate::edit::Edit;
@@ -17,6 +17,7 @@ use crate::launch::{exec_ssh, in_tmux, open_tmux_window, ssh_args, ssh_binary};
 use crate::model::Host;
 use crate::prune;
 use crate::search::{MatchMode, Query, parse_query, search};
+use crate::shell_init;
 use crate::sshconfig;
 use crate::store::{Inventory, write_atomic};
 use crate::tui::app::App;
@@ -89,6 +90,18 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Print shell code binding a key to mori; add `eval "$(mori init zsh)"` to ~/.zshrc
+    Init {
+        shell: Shell,
+        /// Key in bindkey notation. Avoid ^s (terminal flow control) and ^h (Backspace).
+        #[arg(long, default_value = shell_init::DEFAULT_KEY)]
+        key: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Shell {
+    Zsh,
 }
 
 struct Env {
@@ -122,6 +135,13 @@ pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(Command::Prune { source, yes }) => prune_hosts(env, source.as_deref(), yes),
         Some(Command::ExportSshConfig { output }) => export_ssh_config(&env, output),
         Some(Command::ImportHistory { file, dry_run }) => import_history(&env, file, dry_run),
+        Some(Command::Init {
+            shell: Shell::Zsh,
+            key,
+        }) => {
+            print!("{}", shell_init::zsh(&key)?);
+            Ok(ExitCode::SUCCESS)
+        }
         None if cli.query == ["-"] => connect_last(&env),
         None if cli.query.is_empty() && interactive() => tui(&env, "", false),
         None if cli.query.is_empty() => list(&env, "", false),
@@ -547,6 +567,18 @@ mod tests {
             Some(Command::Pick { query }) => assert_eq!(query, vec!["pg", "prod"]),
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn init_subcommand() {
+        match parse(&["init", "zsh"]).command {
+            Some(Command::Init { shell, key }) => {
+                assert_eq!(shell, Shell::Zsh);
+                assert_eq!(key, "^g");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["mori", "init", "fish"]).is_err());
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod launch;
 pub mod model;
 pub mod prune;
 pub mod search;
+pub mod shell_init;
 pub mod sshconfig;
 pub mod store;
 pub mod tags;

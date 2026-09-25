@@ -76,6 +76,19 @@ impl TestEnv {
         Tui::spawn(cmd)
     }
 
+    /// An interactive zsh without rc files, with mori on PATH, in a pseudo-terminal.
+    pub fn zsh(&self) -> Tui {
+        let bin_dir = mori_binary().parent().unwrap().to_path_buf();
+        let path = format!(
+            "{}:{}",
+            bin_dir.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let mut cmd = self.std_cmd("zsh");
+        cmd.env("PATH", path).args(["-f", "-i"]);
+        Tui::start(cmd)
+    }
+
     /// A shell script in a pseudo-terminal with the test environment; `$MORI` is the binary.
     pub fn tui_shell(&self, script: &str) -> Tui {
         let mut cmd = self.std_cmd("sh");
@@ -148,20 +161,25 @@ pub struct Tui {
 
 impl Tui {
     fn spawn(cmd: std::process::Command) -> Tui {
+        let mut tui = Tui::start(cmd);
+        // The first frame shows the host count; wait for it before typing.
+        tui.wait_for("hosts");
+        tui
+    }
+
+    /// Starts `cmd` without waiting for any output.
+    pub fn start(cmd: std::process::Command) -> Tui {
         let mut session = expectrl::Session::spawn(cmd).unwrap();
         session
             .get_process_mut()
             .set_window_size(COLS, ROWS)
             .unwrap();
-        let mut tui = Tui {
+        Tui {
             session,
             parser: vt100::Parser::new(ROWS, COLS, 0),
             raw: Vec::new(),
             eof: false,
-        };
-        // The first frame shows the host count; wait for it before typing.
-        tui.wait_for("hosts");
-        tui
+        }
     }
 
     /// Reads whatever output is available into the emulator.
@@ -205,6 +223,22 @@ impl Tui {
                     self.screen(),
                     String::from_utf8_lossy(&self.raw)
                 );
+            }
+            sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Waits until `condition` holds (e.g. a file was written), reading output meanwhile:
+    /// pseudo-terminal buffers are small, and a program blocked on a full buffer stalls.
+    pub fn wait_until(&mut self, what: &str, condition: impl Fn() -> bool) {
+        let start = Instant::now();
+        loop {
+            self.pump();
+            if condition() {
+                return;
+            }
+            if start.elapsed() > TIMEOUT {
+                panic!("timed out waiting until {what}; screen:\n{}", self.screen());
             }
             sleep(Duration::from_millis(20));
         }
