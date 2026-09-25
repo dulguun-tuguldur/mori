@@ -147,3 +147,46 @@ fn bare_mori_lists_all_hosts() {
     assert!(output.status.success());
     assert_eq!(String::from_utf8(output.stdout).unwrap().lines().count(), 4);
 }
+
+#[test]
+fn tmux_mode_inside_tmux_opens_a_window() {
+    let env = env_with_vsphere();
+    env.write_config("launch_mode = \"tmux\"\n");
+    env.cmd()
+        .env("TMUX", "/tmp/tmux-test,1,0")
+        .arg("runner")
+        .assert()
+        .success();
+    assert!(env.ssh_calls().is_empty());
+    let ssh = env.fake_ssh().display().to_string();
+    assert_eq!(
+        env.tmux_calls(),
+        vec![vec![
+            "new-window",
+            "-n",
+            "runner3.ipa.internal",
+            "--",
+            ssh.as_str(),
+            "runner3.ipa.internal"
+        ]]
+    );
+}
+
+#[test]
+fn tmux_mode_outside_tmux_runs_ssh() {
+    let env = env_with_vsphere();
+    env.write_config("launch_mode = \"tmux\"\n");
+    env.cmd().arg("runner").assert().success();
+    assert!(env.tmux_calls().is_empty());
+    assert_eq!(env.ssh_calls(), vec![vec!["runner3.ipa.internal"]]);
+}
+
+#[test]
+fn pick_needs_a_terminal() {
+    let env = env_with_vsphere();
+    env.cmd()
+        .args(["pick", "runner"])
+        .assert()
+        .failure()
+        .stderr(contains("mori pick needs a terminal on stdin"));
+}
