@@ -165,3 +165,22 @@ fn editor_changes_are_reloaded() {
     tui.press_esc();
     assert_eq!(tui.wait_exit(), 0);
 }
+
+#[test]
+fn works_when_stdin_is_opened_from_dev_tty() {
+    // Shell widgets start mori with `</dev/tty`. On macOS crossterm's default input
+    // backend (kqueue) cannot poll /dev/tty; the use-dev-tty feature switches to poll().
+    let env = env_with_inventory();
+    let out = env.path("picked.txt");
+    let mut tui = env.tui_shell(&format!(
+        "\"$MORI\" pick replica </dev/tty > '{}'",
+        out.display()
+    ));
+    tui.wait_for("1 / 4");
+    tui.send("\r");
+    tui.wait_for("c  connect");
+    tui.send("\r");
+    assert_eq!(tui.wait_exit(), 0);
+    let picked = std::fs::read_to_string(&out).unwrap();
+    assert!(picked.ends_with(" pg-replica-2.ipa.internal\n"), "{picked}");
+}
