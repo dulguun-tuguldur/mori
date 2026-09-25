@@ -1,0 +1,4 @@
+key,name,ip,fqdn,folder
+vm-101,VM-runner03,10.10.20.99,runner3.ipa.internal,/DC1/vm/Misc
+vm-102,VM-pgmain,10.10.30.11,pg-main-1.ipa.internal,/DC1/vm/Misc
+vm-103,VM-pgreplica,10.10.30.12,pg-replica-2.ipa.internal,/DC1/vm/Misc

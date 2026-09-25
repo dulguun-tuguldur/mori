@@ -1,0 +1,5 @@
+[
+  {"key": "runner3.ipa.internal", "fqdn": "runner3.ipa.internal", "tags": ["hostgroup:ci"]},
+  {"key": "pg-main-1.ipa.internal", "fqdn": "pg-main-1.ipa.internal"},
+  {"key": "pg-replica-2.ipa.internal", "fqdn": "pg-replica-2.ipa.internal"}
+]
