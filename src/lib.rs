@@ -3,6 +3,7 @@
 
 pub mod cli;
 pub mod config;
+pub mod edit;
 pub mod history;
 pub mod import;
 pub mod launch;
