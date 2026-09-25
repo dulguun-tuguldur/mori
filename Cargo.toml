@@ -9,6 +9,7 @@ chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 csv = "1"
 nucleo-matcher = "0.3"
+ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -17,5 +18,7 @@ ulid = "3"
 
 [dev-dependencies]
 assert_cmd = "2"
+expectrl = "0.9"
 predicates = "3"
 tempfile = "3"
+vt100 = "0.16"
