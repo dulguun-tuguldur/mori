@@ -1,2 +1,4 @@
 // ABOUTME: Library root for mori, an SSH host launcher.
 // ABOUTME: Declares the modules; the binary in main.rs is a thin wrapper around cli.
+
+pub mod model;
