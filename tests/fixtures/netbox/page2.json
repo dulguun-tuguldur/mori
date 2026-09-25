@@ -1,0 +1,1 @@
+{"count":3,"next":null,"previous":"https://netbox.test/api/virtualization/virtual-machines/?limit=200","results":[{"id":999,"name":"ghost","status":{"value":"planned"},"role":null,"primary_ip4":null,"primary_ip":null}]}
