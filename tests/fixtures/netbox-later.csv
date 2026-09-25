@@ -1,0 +1,3 @@
+key,name,ip,tags
+412,runner03,10.10.20.31,role:ci-runner
+413,pg-main-1,10.10.30.11,role:postgres

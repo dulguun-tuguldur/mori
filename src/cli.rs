@@ -10,10 +10,12 @@ use chrono::{DateTime, Utc};
 use clap::{Parser, Subcommand};
 
 use crate::config::{Config, LaunchMode, Paths};
+use crate::edit::Edit;
 use crate::history::History;
 use crate::import::{merge, parse, report};
 use crate::launch::{exec_ssh, in_tmux, open_tmux_window, ssh_args, ssh_binary};
 use crate::model::Host;
+use crate::prune;
 use crate::search::{MatchMode, Query, parse_query, search};
 use crate::store::Inventory;
 use crate::tui::app::App;
@@ -61,6 +63,15 @@ pub enum Command {
     },
     /// Choose a host in the TUI and print its ssh command instead of running it
     Pick { query: Vec<String> },
+    /// Delete hosts that imports no longer list
+    Prune {
+        /// Delete hosts missing from this source, even if other sources still list them
+        #[arg(long)]
+        source: Option<String>,
+        /// Delete without asking for confirmation
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 struct Env {
@@ -91,6 +102,7 @@ pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }) => import(env, &file, &source, dry_run, yes, update_only),
         Some(Command::List { query, json }) => list(&env, &query.join(" "), json),
         Some(Command::Pick { query }) => pick(&env, &query.join(" ")),
+        Some(Command::Prune { source, yes }) => prune_hosts(env, source.as_deref(), yes),
         None if cli.query == ["-"] => connect_last(&env),
         None if cli.query.is_empty() && interactive() => tui(&env, "", false),
         None if cli.query.is_empty() => list(&env, "", false),
@@ -138,14 +150,58 @@ fn import(
         return Ok(ExitCode::SUCCESS);
     }
 
+    merge::apply(&mut env.inventory.hosts, &plan, label, env.now);
+    backup_and_save(&env)?;
+    println!("Saved {}.", env.paths.hosts_file().display());
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Copies the current hosts.toml to hosts.toml.bak, then writes the in-memory inventory.
+fn backup_and_save(env: &Env) -> anyhow::Result<()> {
     let hosts_file = env.paths.hosts_file();
     if hosts_file.exists() {
         std::fs::copy(&hosts_file, env.paths.backup_file())
             .with_context(|| format!("failed to back up {}", hosts_file.display()))?;
     }
-    merge::apply(&mut env.inventory.hosts, &plan, label, env.now);
-    env.inventory.save(&hosts_file)?;
-    println!("Saved {}.", hosts_file.display());
+    env.inventory.save(&hosts_file)
+}
+
+fn prune_hosts(mut env: Env, source: Option<&str>, yes: bool) -> anyhow::Result<ExitCode> {
+    if let Some(label) = source {
+        validate_label(label)?;
+    }
+    let strip = &env.config.strip_domains;
+    let candidates = prune::candidates(&env.inventory.hosts, source);
+    let partly_gone = env.inventory.hosts.iter().filter(|h| h.is_gone()).count() - candidates.len();
+    if candidates.is_empty() {
+        println!("Nothing to prune.");
+    } else {
+        let plural = if candidates.len() == 1 { "" } else { "s" };
+        println!("{} host{plural} to delete:", candidates.len());
+        for host in &candidates {
+            println!("  - {}", prune::describe(host, strip));
+        }
+    }
+    if source.is_none() && partly_gone > 0 {
+        println!(
+            "{partly_gone} more missing from only some sources; use --source <label> to prune those."
+        );
+    }
+    if candidates.is_empty() {
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !yes && !confirm("Delete? [y/N] ")? {
+        println!("Nothing changed.");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let ids: Vec<String> = candidates.iter().map(|h| h.id.clone()).collect();
+    let count = ids.len();
+    Edit::Delete { ids }.apply(&mut env.inventory.hosts);
+    backup_and_save(&env)?;
+    println!(
+        "Deleted {count}. Previous version saved as {}.",
+        env.paths.backup_file().display()
+    );
     Ok(ExitCode::SUCCESS)
 }
 
