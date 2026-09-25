@@ -89,7 +89,6 @@ notes   = "docker, cleanup cron on sundays"  # user-owned
 address = "10.10.20.31"                # user-owned, optional connect override
 user    = "root"                       # user-owned, optional
 port    = 2222                         # user-owned, optional
-missing_since = 2026-09-20T10:00:00Z   # set by import, see "Stale hosts"
 
 [host.src.vsphere]                     # source-owned
 key    = "vm-1234"
@@ -98,6 +97,7 @@ ip     = "10.10.20.31"
 fqdn   = "runner3.ipa.internal"        # from VMware Tools guest hostname
 folder = "/DC1/vm/Misc"
 tags   = []
+missing_since = "2026-09-20T10:00:00Z" # set by import, see "Stale hosts"
 
 [host.src.freeipa]
 key  = "runner3.ipa.internal"
@@ -190,17 +190,23 @@ host with a fresh `id`.
 `merge(hosts, records, label) -> Plan { new, updated, unchanged, missing, conflicts }`
 
 - **updated:** the host's `src.<label>` table is replaced entirely by the
-  record. User-owned fields are never touched. If `missing_since` was set,
-  it is cleared.
+  record. User-owned fields are never touched. Because the record carries no
+  `missing_since`, a returning host is cleared automatically.
 - **missing:** hosts that have `src.<label>` but whose key is absent from this
-  import. They get `missing_since = now` if not already set. Their
-  `src.<label>` data is kept.
+  import. Their `src.<label>.missing_since` is set to now if not already set;
+  the rest of `src.<label>` is kept.
+- `missing_since` is per source so that one source dropping a host (for example
+  NetBox) and another still listing it (vSphere) cannot flip the flag back and
+  forth on each import.
+- If two records in one import match the same existing host, the second is a
+  conflict.
 - Importing a file only affects `src.<label>`; other sources' data is
   untouched.
 
 ### Stale hosts
 
-- Hosts with `missing_since` set are shown dimmed with a `gone` marker and
+- A host is **gone** when any of its sources has `missing_since` set.
+- Gone hosts are shown dimmed with a `gone` marker and
   match the `is:gone` filter.
 - They are never deleted automatically.
 - `mori prune [--source <label>]` lists stale hosts and deletes them after
@@ -250,20 +256,32 @@ A query is split on whitespace into tokens:
   `key` and whose value starts with `value` (case-insensitive).
   `env:pr` matches `env:prod`.
 - `is:untagged` — hosts with no effective tags.
-- `is:gone` — hosts with `missing_since` set.
+- `is:gone` — hosts where any source has `missing_since` set.
 - `is:recent` — hosts used within the last 7 days.
 - Any other token is a fuzzy term.
 
 `is:` is reserved; a tag with key `is` cannot be filtered by that syntax.
 
-All filters are ANDed. The remaining fuzzy terms are joined with spaces and
-matched with nucleo against a haystack per host containing: display name,
-`name`, FQDN, IP, all source names, effective tags, folder, and notes.
+All filters are ANDed. Each remaining term is matched on its own with nucleo
+against every field of the host separately — display name, `name`, FQDN, IP,
+`address`, all source names and folders, each effective tag, and notes — and
+the term's score is its best single-field score. Every term must match some
+field; the host's match score is the sum. Matching fields separately prevents a
+term from matching across a field boundary ("pg" must not match
+"legacy-ft**p** **g**ateway").
+
+**Match mode:**
+
+- **TUI:** fuzzy (characters in order, gaps allowed), because results are shown
+  ranked and the user picks.
+- **CLI** (`mori <query…>`, `mori list`): substring, case-insensitive. Direct
+  connect requires exactly one match, and fuzzy is too loose for that: the term
+  "rep" fuzzily matches "**r**ol**e**:**p**ostgres" on every Postgres host.
 
 ### Ranking
 
-- **Empty fuzzy part:** sort by frecency descending, then display name.
-- **With fuzzy terms:** sort by `match_score + boost`, where
+- **No terms:** sort by frecency descending, then display name.
+- **With terms:** sort by `match_score + boost`, where
   `boost = min(frecency, FRECENCY_CAP) * BOOST_WEIGHT`. The cap is chosen so
   that the boost can reorder hosts with similar match quality but cannot lift a
   weak match above a strong one. Exact constants are pinned by tests: given an
@@ -369,7 +387,7 @@ host. "connect" is preselected, so `⏎ ⏎` connects.
 ## CLI
 
 ```
-mori                           # open TUI
+mori                           # open TUI (plan 1, before the TUI exists: same as `mori list`)
 mori <query…>                  # exactly one match → connect; else TUI prefiltered
 mori -                         # reconnect to the most recently used host
 mori import <file> --source <label> [--dry-run] [--yes]
