@@ -332,7 +332,12 @@ frecency = count × weight(now − last_used)
 - `●` marks hosts used in the last 7 days.
 - Source tags dimmed, user tags normal.
 - Hosts without a connect target are marked `no address`.
-- Narrow terminals: hide the detail pane first, then the tag column.
+- Small terminals: the detail pane is hidden below 16 rows; the tag column is
+  hidden below 70 columns.
+- The TUI draws on `/dev/tty`, so stdout stays free for `mori pick` output.
+- The TUI opens only when stdin is a terminal. Otherwise bare `mori` prints the
+  list and an ambiguous `mori <query>` prints the matches and exits 1, so
+  scripts and pipes keep plain output.
 
 ### Keys — list view
 
@@ -342,7 +347,7 @@ frecency = count × weight(now − last_used)
 | `↑` `↓` `^n` `^p` `^j` `^k` | Move selection |
 | `tab` | Toggle multi-select on the current host |
 | `⏎` | Open the action menu |
-| `shift+⏎` / `ctrl+⏎` | Connect directly (only if the terminal supports the kitty keyboard protocol, detected at startup) |
+| `shift+⏎` / `ctrl+⏎` | Connect directly (only in terminals with the kitty keyboard protocol) |
 | `^u` | Clear the query |
 | `?` | Help overlay (only when the query is empty; otherwise `?` is typed) |
 | `esc` | Quit (clears the query first if non-empty) |
@@ -382,12 +387,22 @@ host. "connect" is preselected, so `⏎ ⏎` connects.
   shell returns directly to the parent terminal when ssh exits.
 - **return:** restore the terminal, run ssh as a child, wait, re-enter the TUI.
 - **tmux:** `tmux new-window -n <display name> -- ssh …`; mori keeps running.
-  Only offered when `$TMUX` is set.
+  Only offered when `$TMUX` is set; outside tmux the tmux mode falls back to exec.
+  Direct connect (`mori <query>` with one match) also honors tmux mode.
+- **Enhanced keys:** when the TUI takes the screen it always requests the kitty
+  keyboard protocol (so Shift+Enter is distinguishable) and releases it when it
+  gives the screen back. It does not ask the terminal first: terminals without
+  the protocol ignore the request, while asking means waiting for an answer
+  some terminals never send, and crossterm's query writes to stdout when it
+  cannot write `/dev/tty`, which would corrupt `mori pick` output.
+- The TUI never asks the terminal for the cursor position (ratatui's
+  `Terminal::clear` does); it clears with a plain escape sequence and redraws
+  into a fresh `Terminal`, so terminals that don't answer queries still work.
 
 ## CLI
 
 ```
-mori                           # open TUI (plan 1, before the TUI exists: same as `mori list`)
+mori                           # open TUI (without a terminal on stdin: same as `mori list`)
 mori <query…>                  # exactly one match → connect; else TUI prefiltered
 mori -                         # reconnect to the most recently used host
 mori import <file> --source <label> [--dry-run] [--yes]
@@ -437,9 +452,11 @@ or ssh_config wildcard characters (`*`, `?`, `!`) are skipped with a warning.
 
 - **Unparseable `hosts.toml` or `config.toml`:** exit with the file path, line,
   and parser message. Never overwrite a file that failed to parse.
-- **Concurrent edit:** before saving `hosts.toml`, compare its mtime with the
-  mtime at load. If it changed, reload, re-apply the pending change, save, and
-  show a status message saying so.
+- **Concurrent edit:** every TUI edit is a data value (`Edit`) applied to a
+  fresh read of `hosts.toml`, then saved. If the file differed from what the
+  TUI had loaded (someone edited it in another pane), the status line says it
+  was reloaded and the change applied. An unparseable file is never
+  overwritten; the status line shows the parse error.
 - **Import:** a malformed input file aborts before any write, reporting the row.
   Conflicts are reported and skipped. `hosts.toml.bak` is written before apply.
 - **Launch:** `ssh`/`tmux` not found, tmux mode outside `$TMUX`, or a host with
@@ -456,7 +473,9 @@ Every file begins with two `ABOUTME:` comment lines.
 | Module | Responsibility | I/O? |
 |---|---|---|
 | `model` | `Host`, `SourceRecord`, derived values, ownership rules | No |
-| `store` | Load/save `hosts.toml`, atomic write, mtime check | Yes |
+| `store` | Load/save `hosts.toml`, atomic write | Yes |
+| `edit` | `Edit` values, applying them, reload-apply-save | Split |
+| `tags` | Tag input parsing and suggestions | No |
 | `config` | Load `config.toml`, paths, env overrides | Yes |
 | `history` | Load/save `history.json`, frecency (clock injected) | Split |
 | `import::parse` | CSV/JSON → `Vec<SourceRecord>` | No (takes `&str`) |
@@ -506,9 +525,16 @@ levels are required. Test output must be clean (no warnings, no stray prints).
 - Exporter `jq` filters produce the expected CSV from fixture JSON. `jq` is a
   required test dependency; the test fails (not skips) if it is missing.
 
-**End-to-end tests** (`tests/e2e/`, using `expectrl` over a pseudo-terminal):
-- Launch the real binary against a fixture inventory, type a query, press
-  `⏎ ⏎`, assert fake ssh received the expected target.
+**End-to-end tests** (`tests/e2e_tui.rs`): the real binary runs in a
+pseudo-terminal (`expectrl`), and its output is fed through a terminal emulator
+(`vt100`) so assertions are about the screen as a person sees it (ratatui skips
+unchanged cells, so raw output rarely contains the words contiguously).
+- Type a query, press `⏎ ⏎`, assert fake ssh received the expected target.
+- `mori pick` prints the command to stdout and connects nothing; Esc exits 1.
 - Tag a host through the UI and assert `hosts.toml` on disk contains the tag.
-- Render snapshots of the main screen, action menu, and narrow-terminal layout
-  with ratatui `TestBackend` + `insta`.
+- return mode comes back to the list; tmux action calls fake tmux.
+- `$EDITOR` changes are reloaded.
+
+**Screen tests** (in `tui::view`): render into ratatui's `TestBackend` and
+compare screen text: exact full-screen comparisons for the main and small
+layouts, targeted checks for popups.
