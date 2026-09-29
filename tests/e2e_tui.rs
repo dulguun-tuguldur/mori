@@ -26,7 +26,7 @@ fn enter_enter_connects_to_the_selected_host() {
     tui.wait_for("c  connect");
     tui.send("\r");
     assert_eq!(tui.wait_exit(), 0);
-    assert_eq!(env.ssh_calls(), vec![vec!["pg-replica-2.ipa.internal"]]);
+    assert_eq!(env.ssh_calls(), vec![vec!["10.10.30.12"]]);
     assert!(env.history_json().contains("\"count\": 1"));
 }
 
@@ -54,7 +54,7 @@ fn pick_prints_the_command_instead_of_connecting() {
     assert_eq!(tui.wait_exit(), 0);
     assert_eq!(
         std::fs::read_to_string(&out).unwrap(),
-        format!("{} pg-replica-2.ipa.internal\n", env.fake_ssh().display())
+        format!("{} 10.10.30.12\n", env.fake_ssh().display())
     );
     assert!(env.ssh_calls().is_empty());
     assert!(env.history_json().contains("\"count\": 1"));
@@ -132,7 +132,7 @@ fn tmux_action_opens_a_window_and_keeps_the_tui() {
             "runner3",
             "--",
             ssh.as_str(),
-            "runner3.ipa.internal"
+            "10.10.20.31"
         ]]
     );
     assert!(env.ssh_calls().is_empty());
@@ -182,5 +182,5 @@ fn works_when_stdin_is_opened_from_dev_tty() {
     tui.send("\r");
     assert_eq!(tui.wait_exit(), 0);
     let picked = std::fs::read_to_string(&out).unwrap();
-    assert!(picked.ends_with(" pg-replica-2.ipa.internal\n"), "{picked}");
+    assert!(picked.ends_with(" 10.10.30.12\n"), "{picked}");
 }

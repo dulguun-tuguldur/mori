@@ -13,10 +13,10 @@ fn env_with_vsphere() -> TestEnv {
 }
 
 #[test]
-fn unique_match_connects_to_fqdn() {
+fn unique_match_connects_to_ip() {
     let env = env_with_vsphere();
     env.cmd().arg("runner").assert().success();
-    assert_eq!(env.ssh_calls(), vec![vec!["runner3.ipa.internal"]]);
+    assert_eq!(env.ssh_calls(), vec![vec!["10.10.20.31"]]);
 }
 
 #[test]
@@ -31,10 +31,7 @@ fn default_user_is_passed_to_ssh() {
     let env = env_with_vsphere();
     env.write_config("default_user = \"dulguun\"\n");
     env.cmd().arg("runner").assert().success();
-    assert_eq!(
-        env.ssh_calls(),
-        vec![vec!["-l", "dulguun", "runner3.ipa.internal"]]
-    );
+    assert_eq!(env.ssh_calls(), vec![vec!["-l", "dulguun", "10.10.20.31"]]);
 }
 
 #[test]
@@ -67,7 +64,7 @@ fn dash_reconnects_to_last_host() {
     env.cmd().arg("-").assert().success();
     assert_eq!(
         env.ssh_calls().last().unwrap(),
-        &vec!["runner3.ipa.internal".to_string()]
+        &vec!["10.10.20.31".to_string()]
     );
 }
 
@@ -122,7 +119,7 @@ fn list_prints_tab_separated_lines() {
         .args(["list", "runner"])
         .assert()
         .success()
-        .stdout("runner3\trunner3.ipa.internal\t\n");
+        .stdout("runner3\t10.10.20.31\t\n");
 }
 
 #[test]
@@ -167,7 +164,7 @@ fn tmux_mode_inside_tmux_opens_a_window() {
             "runner3.ipa.internal",
             "--",
             ssh.as_str(),
-            "runner3.ipa.internal"
+            "10.10.20.31"
         ]]
     );
 }
@@ -178,7 +175,7 @@ fn tmux_mode_outside_tmux_runs_ssh() {
     env.write_config("launch_mode = \"tmux\"\n");
     env.cmd().arg("runner").assert().success();
     assert!(env.tmux_calls().is_empty());
-    assert_eq!(env.ssh_calls(), vec![vec!["runner3.ipa.internal"]]);
+    assert_eq!(env.ssh_calls(), vec![vec!["10.10.20.31"]]);
 }
 
 #[test]

@@ -128,7 +128,7 @@ fn vsphere_export_imports_into_mori() {
         .args(["list", "runner"])
         .assert()
         .success()
-        .stdout("runner3\trunner3.ipa.internal\t\n");
+        .stdout("runner3\t10.10.20.31\t\n");
     env.cmd()
         .args(["list", "power:off"])
         .assert()

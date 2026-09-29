@@ -80,12 +80,12 @@ impl Host {
             .find_map(|s| s.ip.as_deref())
     }
 
-    /// What ssh should connect to: user override, then FQDN, then IP.
+    /// What ssh should connect to: user override, then IP, then FQDN.
     pub fn connect_target(&self) -> Option<&str> {
         self.address
             .as_deref()
-            .or_else(|| self.fqdn())
             .or_else(|| self.ip())
+            .or_else(|| self.fqdn())
     }
 
     pub fn display_name(&self, strip_domains: &[String]) -> String {
@@ -211,18 +211,18 @@ mod tests {
     }
 
     #[test]
-    fn connect_target_order_is_address_fqdn_ip() {
+    fn connect_target_order_is_address_ip_fqdn() {
         let mut host = host_with(vec![(
             "vsphere",
             SourceData {
-                ip: Some("10.0.0.1".into()),
+                fqdn: Some("a.ipa.internal".into()),
                 ..source("vm-1")
             },
         )]);
-        assert_eq!(host.connect_target(), Some("10.0.0.1"));
-
-        host.src.get_mut("vsphere").unwrap().fqdn = Some("a.ipa.internal".into());
         assert_eq!(host.connect_target(), Some("a.ipa.internal"));
+
+        host.src.get_mut("vsphere").unwrap().ip = Some("10.0.0.1".into());
+        assert_eq!(host.connect_target(), Some("10.0.0.1"));
 
         host.address = Some("192.168.1.5".into());
         assert_eq!(host.connect_target(), Some("192.168.1.5"));

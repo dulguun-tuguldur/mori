@@ -28,18 +28,18 @@ fn import_search_connect_reimport_reconnect() {
     let postgres = stdout(&env, &["list", "role:postgres"]);
     assert_eq!(
         postgres,
-        "pg-main-1\tpg-main-1.ipa.internal\trole:postgres\n\
-         pg-replica-2\tpg-replica-2.ipa.internal\trole:postgres\n"
+        "pg-main-1\t10.10.30.11\trole:postgres\n\
+         pg-replica-2\t10.10.30.12\trole:postgres\n"
     );
 
     // Tags from every source show up on the merged host.
     assert_eq!(
         stdout(&env, &["list", "runner"]),
-        "runner3\trunner3.ipa.internal\thostgroup:ci role:ci-runner\n"
+        "runner3\t10.10.20.31\thostgroup:ci role:ci-runner\n"
     );
 
     env.cmd().args(["pg", "rep"]).assert().success();
-    assert_eq!(env.ssh_calls(), vec![vec!["pg-replica-2.ipa.internal"]]);
+    assert_eq!(env.ssh_calls(), vec![vec!["10.10.30.12"]]);
 
     // The VM behind legacy-ftp is deleted in vSphere.
     env.cmd()
@@ -58,10 +58,7 @@ fn import_search_connect_reimport_reconnect() {
     env.cmd().arg("-").assert().success();
     assert_eq!(
         env.ssh_calls(),
-        vec![
-            vec!["pg-replica-2.ipa.internal"],
-            vec!["pg-replica-2.ipa.internal"]
-        ]
+        vec![vec!["10.10.30.12"], vec!["10.10.30.12"]]
     );
     assert!(env.history_json().contains("\"count\": 2"));
 }
