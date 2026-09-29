@@ -16,6 +16,7 @@ use ratatui::crossterm::terminal::{
     Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use ratatui::crossterm::{cursor, execute};
+use ratatui::layout::Rect;
 
 use crate::config::{Config, LaunchMode, Paths};
 use crate::edit::{Edit, save_edit};
@@ -127,6 +128,8 @@ pub fn run(mut app: App, ctx: &Context) -> anyhow::Result<Outcome> {
     install_panic_hook();
     let mut screen = Screen::open()?;
     loop {
+        let size = screen.terminal.size()?;
+        app.page_rows = view::host_rows(Rect::new(0, 0, size.width, size.height));
         screen.terminal.draw(|frame| view::render(frame, &app))?;
         let Event::Key(key) = event::read()? else {
             continue;

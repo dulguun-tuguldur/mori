@@ -197,3 +197,38 @@ fn search_round_trip_filters_then_esc_restores_all_hosts() {
     assert_eq!(tui.wait_exit(), 0);
     assert!(env.ssh_calls().is_empty());
 }
+
+/// Connect targets in the order the TUI shows hosts on an empty query.
+fn targets_in_list_order(env: &TestEnv) -> Vec<String> {
+    let output = env.cmd().arg("list").output().unwrap();
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| line.split('\t').nth(1).unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn j_moves_before_connecting() {
+    let env = env_with_inventory();
+    let targets = targets_in_list_order(&env);
+    let mut tui = env.tui(&[]);
+    tui.wait_for("Hosts 4/4");
+    tui.send("j");
+    tui.send("\r");
+    assert_eq!(tui.wait_exit(), 0);
+    assert_eq!(env.ssh_calls(), vec![vec![targets[1].clone()]]);
+}
+
+#[test]
+fn ctrl_d_moves_half_a_page_before_connecting() {
+    // 24-row pty: 11 host rows, so ^d moves 5 and stops at the last of the 4 hosts.
+    let env = env_with_inventory();
+    let targets = targets_in_list_order(&env);
+    let mut tui = env.tui(&[]);
+    tui.wait_for("Hosts 4/4");
+    tui.send("\x04");
+    tui.send("\r");
+    assert_eq!(tui.wait_exit(), 0);
+    assert_eq!(env.ssh_calls(), vec![vec![targets[3].clone()]]);
+}
