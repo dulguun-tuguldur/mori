@@ -21,7 +21,7 @@ fn slash_search_then_enter_connects() {
     let env = env_with_inventory();
     let mut tui = env.tui(&[]);
     tui.send("/replica\r");
-    tui.wait_for("1 / 4");
+    tui.wait_for("Hosts 1/4");
     tui.send("\r");
     assert_eq!(tui.wait_exit(), 0);
     assert_eq!(env.ssh_calls(), vec![vec!["10.10.30.12"]]);
@@ -33,8 +33,11 @@ fn ambiguous_cli_query_opens_the_tui_prefiltered() {
     let env = env_with_inventory();
     let mut tui = env.tui(&["pg"]);
     tui.wait_for("> pg");
-    tui.wait_for("2 / 4");
+    tui.wait_for("Hosts 2/4");
     tui.press_esc();
+    // The first Esc clears the filter; wait for the redraw before the second Esc quits,
+    // so the boxed table (bigger to draw than the old plain list) finishes first.
+    tui.wait_for("Hosts 4/4");
     tui.press_esc();
     assert_eq!(tui.wait_exit(), 0);
     assert!(env.ssh_calls().is_empty());
@@ -45,7 +48,7 @@ fn pick_prints_the_command_instead_of_connecting() {
     let env = env_with_inventory();
     let out = env.path("picked.txt");
     let mut tui = env.tui_shell(&format!("\"$MORI\" pick replica > '{}'", out.display()));
-    tui.wait_for("1 / 4");
+    tui.wait_for("Hosts 1/4");
     tui.send("\r");
     assert_eq!(tui.wait_exit(), 0);
     assert_eq!(
@@ -70,13 +73,16 @@ fn tagging_in_the_tui_saves_hosts_toml() {
     let env = env_with_inventory();
     let mut tui = env.tui(&[]);
     tui.send("/runner\r");
-    tui.wait_for("1 / 4");
+    tui.wait_for("Hosts 1/4");
     tui.send("w");
-    tui.wait_for("tab complete");
+    tui.wait_for("Tab complete");
     tui.send("project:foo\r");
     tui.wait_for("Saved");
     tui.wait_for("project:foo");
     tui.press_esc();
+    // The first Esc clears the filter; wait for the redraw before the second Esc quits,
+    // so the boxed table (bigger to draw than the old plain list) finishes first.
+    tui.wait_for("Hosts 4/4");
     tui.press_esc();
     assert_eq!(tui.wait_exit(), 0);
     assert!(
@@ -92,11 +98,14 @@ fn return_mode_comes_back_to_the_list() {
     env.write_config("strip_domains = [\"ipa.internal\"]\nlaunch_mode = \"return\"\n");
     let mut tui = env.tui(&[]);
     tui.send("/legacy\r");
-    tui.wait_for("1 / 4");
+    tui.wait_for("Hosts 1/4");
     tui.send("\r");
     // After ssh exits the TUI is back, still filtered, and the host is now recent.
-    tui.wait_for("last: just now · 1×");
+    tui.wait_for("1× · last just now");
     tui.press_esc();
+    // The first Esc clears the filter; wait for the redraw before the second Esc quits,
+    // so the boxed table (bigger to draw than the old plain list) finishes first.
+    tui.wait_for("Hosts 4/4");
     tui.press_esc();
     assert_eq!(tui.wait_exit(), 0);
     assert_eq!(env.ssh_calls(), vec![vec!["10.10.40.5"]]);
@@ -107,10 +116,13 @@ fn tmux_action_opens_a_window_and_keeps_the_tui() {
     let env = env_with_inventory();
     let mut tui = env.tui_shell("TMUX=/tmp/tmux-test,1,0 \"$MORI\"");
     tui.send("/runner\r");
-    tui.wait_for("1 / 4");
+    tui.wait_for("Hosts 1/4");
     tui.send("t");
     tui.wait_for("Opened 1 tmux window");
     tui.press_esc();
+    // The first Esc clears the filter; wait for the redraw before the second Esc quits,
+    // so the boxed table (bigger to draw than the old plain list) finishes first.
+    tui.wait_for("Hosts 4/4");
     tui.press_esc();
     assert_eq!(tui.wait_exit(), 0);
     let ssh = env.fake_ssh().display().to_string();
@@ -150,7 +162,7 @@ fn editor_changes_are_reloaded() {
     tui.send("e");
     tui.wait_for("Reloaded hosts.toml");
     tui.wait_for("edited-box");
-    tui.wait_for("1 / 1");
+    tui.wait_for("Hosts 1/1");
     tui.press_esc();
     assert_eq!(tui.wait_exit(), 0);
 }
@@ -165,9 +177,23 @@ fn works_when_stdin_is_opened_from_dev_tty() {
         "\"$MORI\" pick replica </dev/tty > '{}'",
         out.display()
     ));
-    tui.wait_for("1 / 4");
+    tui.wait_for("Hosts 1/4");
     tui.send("\r");
     assert_eq!(tui.wait_exit(), 0);
     let picked = std::fs::read_to_string(&out).unwrap();
     assert!(picked.ends_with(" 10.10.30.12\n"), "{picked}");
+}
+
+#[test]
+fn search_round_trip_filters_then_esc_restores_all_hosts() {
+    let env = env_with_inventory();
+    let mut tui = env.tui(&[]);
+    tui.wait_for("Hosts 4/4");
+    tui.send("/pg");
+    tui.wait_for("Hosts 2/4");
+    tui.press_esc();
+    tui.wait_for("Hosts 4/4");
+    tui.send("q");
+    assert_eq!(tui.wait_exit(), 0);
+    assert!(env.ssh_calls().is_empty());
 }

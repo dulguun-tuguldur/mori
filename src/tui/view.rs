@@ -1,51 +1,77 @@
-// ABOUTME: Renders App state with ratatui: header, query, host list, detail pane, footer, popups.
-// ABOUTME: Pure function of state; tests render into a TestBackend and compare screen text.
+// ABOUTME: Renders App state with ratatui: header, search box, hosts table, detail box, keybar, popups.
+// ABOUTME: Pure function of state; tests render into a TestBackend and check text and styles.
 
 use chrono::{DateTime, Duration, Utc};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Cell, Clear, Padding, Paragraph, Row, Table};
 
 use crate::model::Host;
 use crate::tui::app::{App, Field, Mode};
+use crate::tui::theme;
 
-/// Below this height the detail pane is hidden.
+/// Below this height the detail box is hidden.
 pub const DETAIL_MIN_HEIGHT: u16 = 16;
+/// Below this height the keybar shows only its first line.
+pub const KEYBAR_FULL_MIN_HEIGHT: u16 = 12;
 /// Below this width the tag column is hidden.
 pub const TAGS_MIN_WIDTH: u16 = 70;
 
 const NAME_WIDTH: usize = 22;
-const TARGET_WIDTH: usize = 26;
+const ADDRESS_WIDTH: usize = 16;
+const LAST_WIDTH: u16 = 4;
+
+/// Screen regions, top to bottom. The detail box is absent on short terminals.
+struct Sections {
+    header: Rect,
+    search: Rect,
+    hosts: Rect,
+    detail: Option<Rect>,
+    keybar: Rect,
+}
+
+fn sections(area: Rect) -> Sections {
+    let show_detail = area.height >= DETAIL_MIN_HEIGHT;
+    let detail_height = if show_detail { 4 } else { 0 };
+    let keybar_height = if area.height >= KEYBAR_FULL_MIN_HEIGHT {
+        2
+    } else {
+        1
+    };
+    let [header, search, hosts, detail, keybar] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(3),
+        Constraint::Fill(1),
+        Constraint::Length(detail_height),
+        Constraint::Length(keybar_height),
+    ])
+    .areas(area);
+    Sections {
+        header,
+        search,
+        hosts,
+        detail: show_detail.then_some(detail),
+        keybar,
+    }
+}
+
+/// Host rows the table shows on a terminal of this size (borders and header row excluded).
+pub fn host_rows(area: Rect) -> usize {
+    sections(area).hosts.height.saturating_sub(3) as usize
+}
 
 pub fn render(frame: &mut Frame, app: &App) {
     let area = frame.area();
-    let show_detail = area.height >= DETAIL_MIN_HEIGHT;
-    let mut constraints = vec![
-        Constraint::Length(1), // header
-        Constraint::Length(1), // query
-        Constraint::Length(1), // rule
-        Constraint::Min(1),    // list
-    ];
-    if show_detail {
-        constraints.extend([Constraint::Length(1), Constraint::Length(3)]);
+    let sections = sections(area);
+    render_header(frame, sections.header, app);
+    render_search(frame, sections.search, app);
+    render_hosts(frame, sections.hosts, app, area.width >= TAGS_MIN_WIDTH);
+    if let Some(detail) = sections.detail {
+        render_detail(frame, detail, app);
     }
-    constraints.extend([Constraint::Length(1), Constraint::Length(1)]);
-    let rows = Layout::vertical(constraints).split(area);
-
-    render_header(frame, rows[0], app);
-    render_query(frame, rows[1], app);
-    frame.render_widget(rule(area.width), rows[2]);
-    render_list(frame, rows[3], app, area.width >= TAGS_MIN_WIDTH);
-    let mut next = 4;
-    if show_detail {
-        frame.render_widget(rule(area.width), rows[next]);
-        render_detail(frame, rows[next + 1], app);
-        next += 2;
-    }
-    frame.render_widget(rule(area.width), rows[next]);
-    render_footer(frame, rows[next + 1], app);
+    render_keybar(frame, sections.keybar, app);
 
     match &app.mode {
         Mode::List | Mode::Search => {}
@@ -55,30 +81,56 @@ pub fn render(frame: &mut Frame, app: &App) {
     }
 }
 
-fn rule(width: u16) -> Paragraph<'static> {
-    Paragraph::new("─".repeat(width as usize)).style(Style::new().fg(Color::DarkGray))
+/// A rounded box with a bold title and one column of padding inside each side.
+fn panel(title: &str, border: Style) -> Block<'static> {
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(border)
+        .padding(Padding::horizontal(1));
+    if title.is_empty() {
+        block
+    } else {
+        block.title(Span::styled(format!(" {title} "), theme::TITLE))
+    }
 }
 
 fn render_header(frame: &mut Frame, area: Rect, app: &App) {
-    let right = format!("{} hosts ", app.inventory.hosts.len());
-    let left = " mori";
-    let gap = (area.width as usize).saturating_sub(left.len() + right.len());
-    let line = Line::from(vec![
-        Span::styled(left, Style::new().add_modifier(Modifier::BOLD)),
-        Span::raw(" ".repeat(gap)),
-        Span::raw(right),
-    ]);
+    let right = match &app.status {
+        Some(status) => Span::styled(format!("{status} "), theme::STATUS),
+        None => {
+            let mut text = format!("{} hosts", app.inventory.hosts.len());
+            if !app.marked.is_empty() {
+                text.push_str(&format!(" · {} marked", app.marked.len()));
+            }
+            Span::raw(format!("{text} "))
+        }
+    };
+    let left = Span::styled(" mori", theme::TITLE);
+    let gap = (area.width as usize).saturating_sub(left.width() + right.width());
+    let line = Line::from(vec![left, Span::raw(" ".repeat(gap)), right]);
     frame.render_widget(Paragraph::new(line), area);
 }
 
-fn render_query(frame: &mut Frame, area: Rect, app: &App) {
-    let left = format!(" > {}█", app.query);
-    let right = format!("{} / {} ", app.results.len(), app.inventory.hosts.len());
-    let gap = (area.width as usize).saturating_sub(left.chars().count() + right.len());
-    frame.render_widget(
-        Paragraph::new(format!("{left}{}{right}", " ".repeat(gap))),
-        area,
-    );
+fn render_search(frame: &mut Frame, area: Rect, app: &App) {
+    let searching = app.mode == Mode::Search;
+    let border = if searching {
+        theme::BORDER_FOCUSED
+    } else {
+        theme::BORDER
+    };
+    let block = panel("Search (/ to focus)", border);
+    let inner = block.inner(area);
+    let query = if app.query.is_empty() && !searching {
+        Span::styled("Search hosts or tags…", theme::DIM)
+    } else {
+        Span::raw(app.query.as_str())
+    };
+    let line = Line::from(vec![Span::raw("> "), query]);
+    frame.render_widget(Paragraph::new(line).block(block), area);
+    if searching {
+        let x = inner.x + 2 + app.query.chars().count() as u16;
+        frame.set_cursor_position((x.min(inner.right().saturating_sub(1)), inner.y));
+    }
 }
 
 /// Pads or truncates to exactly `width` characters, marking truncation with '…'.
@@ -100,119 +152,230 @@ fn is_recent(app: &App, host: &Host) -> bool {
         .is_some_and(|t| app.now - t < Duration::days(7))
 }
 
-fn render_list(frame: &mut Frame, area: Rect, app: &App, show_tags: bool) {
-    let height = area.height as usize;
-    let offset = (app.cursor + 1).saturating_sub(height);
-    let lines: Vec<Line> = app
+fn render_hosts(frame: &mut Frame, area: Rect, app: &App, show_tags: bool) {
+    let title = format!("Hosts {}/{}", app.results.len(), app.inventory.hosts.len());
+    let block = panel(&title, theme::BORDER);
+    if app.results.is_empty() {
+        let empty = Line::styled("No hosts match", theme::DIM).centered();
+        frame.render_widget(Paragraph::new(empty).block(block), area);
+        return;
+    }
+    let visible = block.inner(area).height.saturating_sub(1) as usize;
+    let offset = (app.cursor + 1).saturating_sub(visible.max(1));
+    let rows: Vec<Row> = app
         .results
         .iter()
         .enumerate()
         .skip(offset)
-        .take(height)
+        .take(visible)
         .filter_map(|(index, id)| app.host(id).map(|h| (index, h)))
-        .map(|(index, host)| list_line(app, host, index == app.cursor, show_tags))
+        .map(|(index, host)| host_row(app, host, index == app.cursor, show_tags))
         .collect();
-    frame.render_widget(Paragraph::new(lines), area);
+
+    let mut widths = vec![
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(NAME_WIDTH as u16),
+        Constraint::Length(ADDRESS_WIDTH as u16),
+    ];
+    let mut header = vec!["", "", "Name", "Address"];
+    if show_tags {
+        widths.push(Constraint::Fill(1));
+        header.push("Tags");
+    }
+    widths.push(Constraint::Length(LAST_WIDTH));
+    header.push("Last");
+
+    let table = Table::new(rows, widths)
+        .header(Row::new(header).style(theme::TABLE_HEADER))
+        .column_spacing(1)
+        .block(block);
+    frame.render_widget(table, area);
 }
 
-fn list_line<'a>(app: &App, host: &'a Host, selected: bool, show_tags: bool) -> Line<'a> {
-    let pointer = if selected { "▶" } else { " " };
-    let mark = if app.marked.contains(&host.id) {
-        "+"
+fn host_row<'a>(app: &App, host: &'a Host, selected: bool, show_tags: bool) -> Row<'a> {
+    let gone = host.is_gone();
+    let marker = if app.marked.contains(&host.id) {
+        Span::styled("✓", theme::MARKED)
+    } else if selected {
+        Span::raw("▶")
     } else {
-        " "
+        Span::raw(" ")
     };
-    let recent = if is_recent(app, host) { "●" } else { " " };
-    let base = if host.is_gone() {
-        Style::new().fg(Color::DarkGray)
+    let state = if gone {
+        Span::styled("✕", theme::GONE_MARK)
+    } else if is_recent(app, host) {
+        Span::styled("●", theme::RECENT)
+    } else {
+        Span::styled("○", theme::DIM)
+    };
+    let address = match host.connect_target() {
+        Some(target) => Span::raw(fit(target, ADDRESS_WIDTH)),
+        None => Span::styled(fit("no address", ADDRESS_WIDTH), theme::NO_ADDRESS),
+    };
+    let mut cells = vec![
+        Cell::from(marker),
+        Cell::from(state),
+        Cell::from(fit(&app.display_name(host), NAME_WIDTH)),
+        Cell::from(address),
+    ];
+    if show_tags {
+        let mut spans = Vec::new();
+        for tag in host.effective_tags() {
+            if !spans.is_empty() {
+                spans.push(Span::raw(" "));
+            }
+            // Gone rows stay grey all the way across.
+            let style = if gone {
+                Style::new()
+            } else {
+                theme::tag_style(tag)
+            };
+            spans.push(Span::styled(tag, style));
+        }
+        cells.push(Cell::from(Line::from(spans)));
+    }
+    cells.push(Cell::from(last_used(app, host)));
+    let style = if selected {
+        theme::CURSOR_ROW
+    } else if gone {
+        theme::GONE_ROW
     } else {
         Style::new()
     };
-    let base = if selected {
-        base.add_modifier(Modifier::REVERSED)
+    Row::new(cells).style(style)
+}
+
+/// Short age of the last connection ("18h"), or blank if never used.
+fn last_used(app: &App, host: &Host) -> String {
+    app.history
+        .usage(&host.id)
+        .and_then(|u| u.last_used)
+        .map(|t| ago_short(app.now, t))
+        .unwrap_or_default()
+}
+
+/// "now", "5m", "3h", "2d".
+pub fn ago_short(now: DateTime<Utc>, then: DateTime<Utc>) -> String {
+    let age = now - then;
+    if age < Duration::minutes(1) {
+        "now".to_string()
+    } else if age < Duration::hours(1) {
+        format!("{}m", age.num_minutes())
+    } else if age < Duration::days(1) {
+        format!("{}h", age.num_hours())
     } else {
-        base
-    };
-    let mut spans = vec![
-        Span::styled(format!("{pointer}{mark}{recent} "), base),
-        Span::styled(fit(&app.display_name(host), NAME_WIDTH), base),
-        Span::styled(" ", base),
-        Span::styled(
-            fit(host.connect_target().unwrap_or("no address"), TARGET_WIDTH),
-            base,
-        ),
-    ];
-    if show_tags {
-        for tag in host.effective_tags() {
-            let style = if host.tags.iter().any(|t| t == tag) {
-                base
-            } else {
-                base.fg(Color::DarkGray)
-            };
-            spans.push(Span::styled(format!(" {tag}"), style));
-        }
+        format!("{}d", age.num_days())
     }
-    if host.is_gone() {
-        spans.push(Span::styled(" ⚠ gone", base));
-    }
-    Line::from(spans)
 }
 
 /// "just now", "5m ago", "3h ago", "2d ago".
 pub fn ago(now: DateTime<Utc>, then: DateTime<Utc>) -> String {
-    let age = now - then;
-    if age < Duration::minutes(1) {
-        "just now".to_string()
-    } else if age < Duration::hours(1) {
-        format!("{}m ago", age.num_minutes())
-    } else if age < Duration::days(1) {
-        format!("{}h ago", age.num_hours())
-    } else {
-        format!("{}d ago", age.num_days())
+    match ago_short(now, then).as_str() {
+        "now" => "just now".to_string(),
+        short => format!("{short} ago"),
     }
 }
 
 fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
     let Some(host) = app.current() else {
-        frame.render_widget(Paragraph::new(" no matching hosts"), area);
+        frame.render_widget(panel("", theme::BORDER), area);
         return;
     };
-    let mut place: Vec<String> = Vec::new();
-    place.extend(host.fqdn().map(String::from));
-    place.extend(host.ip().map(String::from));
-    place.extend(host.src.values().find_map(|s| s.folder.clone()));
+    let title = host
+        .fqdn()
+        .map(String::from)
+        .unwrap_or_else(|| app.display_name(host));
+    let mut facts: Vec<String> = Vec::new();
+    facts.extend(host.ip().map(String::from));
+    facts.extend(host.src.values().find_map(|s| s.folder.clone()));
     let sources: Vec<&str> = host.src.keys().map(String::as_str).collect();
-    let last = match app.history.usage(&host.id) {
-        Some(usage) => match usage.last_used {
-            Some(t) => format!("{} · {}×", ago(app.now, t), usage.count),
-            None => format!("{}×", usage.count),
-        },
-        None => "never".to_string(),
-    };
+    if !sources.is_empty() {
+        facts.push(sources.join(" "));
+    }
+    if let Some(usage) = app.history.usage(&host.id) {
+        facts.push(format!("{}×", usage.count));
+        facts.extend(usage.last_used.map(|t| format!("last {}", ago(app.now, t))));
+    }
+    let note = host.notes.as_deref().unwrap_or("—");
     let lines = vec![
-        Line::from(format!(" {}", place.join(" · "))),
-        Line::from(format!(" sources: {}   last: {last}", sources.join(" "))),
-        Line::from(format!(" notes: {}", host.notes.as_deref().unwrap_or(""))),
+        Line::from(facts.join(" · ")),
+        Line::from(vec![Span::styled("note: ", theme::DIM), Span::raw(note)]),
     ];
-    frame.render_widget(Paragraph::new(lines), area);
+    frame.render_widget(
+        Paragraph::new(lines).block(panel(&title, theme::BORDER)),
+        area,
+    );
 }
 
-fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
-    let text = match (&app.status, &app.mode) {
-        (Some(status), _) => format!(" {status}"),
-        (None, Mode::List) => " ⏎ connect  / search  space mark  ? help  q quit".to_string(),
-        (None, Mode::Search) => " ⏎ done  esc clear  ^u clear".to_string(),
-        (
-            None,
-            Mode::Input {
-                field: Field::Tags, ..
-            },
-        ) => " ⏎ save  tab complete  esc cancel".to_string(),
-        (None, Mode::Input { .. }) => " ⏎ save  esc cancel".to_string(),
-        (None, Mode::ConfirmDelete) => " y delete  any other key cancels".to_string(),
-        (None, Mode::Help) => " any key closes help".to_string(),
-    };
-    frame.render_widget(Paragraph::new(text), area);
+/// One keybar line: a group label and its (key, description) pairs.
+type KeyGroup = (&'static str, Vec<(&'static str, &'static str)>);
+
+/// Keybar lines for the current mode. Keys that cannot apply are left out.
+fn keybar(app: &App) -> Vec<KeyGroup> {
+    match &app.mode {
+        Mode::List => {
+            let mut host = vec![("⏎", "connect")];
+            if app.in_tmux {
+                host.push(("t", "tmux"));
+            }
+            host.extend([
+                ("Space", "mark"),
+                ("/", "search"),
+                ("?", "help"),
+                ("q", "quit"),
+            ]);
+            let edit = vec![
+                ("w", "tags"),
+                ("n", "note"),
+                ("r", "rename"),
+                ("a", "address"),
+                ("e", "edit hosts.toml"),
+                ("d", "delete"),
+            ];
+            vec![("Host", host), ("Edit", edit)]
+        }
+        Mode::Search => vec![(
+            "Search",
+            vec![
+                ("⏎", "keep filter"),
+                ("Esc", "clear filter"),
+                ("^u", "clear text"),
+                ("↑↓", "move"),
+            ],
+        )],
+        Mode::Input {
+            field: Field::Tags, ..
+        } => vec![(
+            "Edit",
+            vec![("⏎", "save"), ("Tab", "complete"), ("Esc", "cancel")],
+        )],
+        Mode::Input { .. } => vec![("Edit", vec![("⏎", "save"), ("Esc", "cancel")])],
+        Mode::ConfirmDelete => vec![("Delete", vec![("y", "delete"), ("any other key", "cancel")])],
+        Mode::Help => vec![("Help", vec![("any key", "close")])],
+    }
+}
+
+fn keybar_line(label: &'static str, keys: &[(&'static str, &'static str)]) -> Line<'static> {
+    let mut spans = vec![
+        Span::raw(" "),
+        Span::styled(format!("[{label}]"), theme::KEYBAR_LABEL),
+    ];
+    for (index, (key, description)) in keys.iter().enumerate() {
+        let separator = if index == 0 { " " } else { " • " };
+        spans.push(Span::styled(separator, theme::KEYBAR_TEXT));
+        spans.push(Span::styled(*key, theme::KEYBAR_KEY));
+        spans.push(Span::styled(format!(" {description}"), theme::KEYBAR_TEXT));
+    }
+    Line::from(spans)
+}
+
+fn render_keybar(frame: &mut Frame, area: Rect, app: &App) {
+    let lines: Vec<Line> = keybar(app)
+        .into_iter()
+        .map(|(label, keys)| keybar_line(label, &keys))
+        .collect();
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 /// A rectangle of the given size centered in `area`, clamped to fit.
@@ -227,12 +390,12 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
     }
 }
 
-fn popup(frame: &mut Frame, area: Rect, title: String, lines: Vec<Line>, width: u16) {
+fn popup(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line>, width: u16) {
     let height = lines.len() as u16 + 2;
     let rect = centered(area, width, height);
     frame.render_widget(Clear, rect);
     frame.render_widget(
-        Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(title)),
+        Paragraph::new(lines).block(panel(title, theme::POPUP_BORDER)),
         rect,
     );
 }
@@ -242,9 +405,9 @@ fn targets_title(app: &App) -> String {
     match targets.as_slice() {
         [id] => app
             .host(id)
-            .map(|h| format!(" {} ", app.display_name(h)))
+            .map(|h| app.display_name(h))
             .unwrap_or_default(),
-        many => format!(" {} hosts ", many.len()),
+        many => format!("{} hosts", many.len()),
     }
 }
 
@@ -258,16 +421,18 @@ fn render_input(frame: &mut Frame, area: Rect, app: &App, field: Field, text: &s
         Field::Address => "address",
     };
     let mut lines = vec![
-        Line::from(format!(" {label}")),
-        Line::from(format!(" > {text}█")),
+        Line::styled(label, theme::DIM),
+        Line::from(format!("> {text}█")),
     ];
-    for suggestion in app.suggestions() {
-        lines.push(Line::styled(
-            format!("   {suggestion}"),
-            Style::new().fg(Color::DarkGray),
-        ));
+    for (index, suggestion) in app.suggestions().iter().enumerate() {
+        let style = if index == 0 {
+            theme::SUGGESTION_FIRST
+        } else {
+            theme::DIM
+        };
+        lines.push(Line::styled(format!("  {suggestion}"), style));
     }
-    popup(frame, area, targets_title(app), lines, 48);
+    popup(frame, area, &targets_title(app), lines, 50);
 }
 
 fn render_confirm(frame: &mut Frame, area: Rect, app: &App) {
@@ -277,25 +442,37 @@ fn render_confirm(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         format!("{count} hosts")
     };
-    let lines = vec![Line::from(format!(" Delete {what}? [y/N]"))];
-    popup(frame, area, targets_title(app), lines, 32);
+    let lines = vec![Line::from(format!("Delete {what}? [y/N]"))];
+    popup(frame, area, &targets_title(app), lines, 34);
 }
 
+/// Help popup text. Lines without leading spaces are section headings.
+const HELP: &[&str] = &[
+    "List",
+    "  j k ↑ ↓     move            g G      first, last",
+    "  ^d ^u       half page       ⏎        connect",
+    "  Space Tab   mark            t        tmux window",
+    "  w  tags   n  note   r  rename   a  address",
+    "  e  edit hosts.toml   d  delete   q  quit",
+    "  /  search   ?  help   Esc  clear filter, then quit",
+    "Search",
+    "  type        filter; key:value matches tags",
+    "  is:recent   is:untagged   is:gone",
+    "  ⏎  keep filter   Esc  clear filter   ^u  clear text",
+];
+
 fn render_help(frame: &mut Frame, area: Rect) {
-    let lines: Vec<Line> = [
-        "type        search (key:value filters tags)",
-        "is:recent   is:untagged   is:gone",
-        "↑↓ ^n ^p    move",
-        "tab         select several",
-        "⏎           actions (⏎ again connects)",
-        "shift+⏎     connect (if terminal supports it)",
-        "^u          clear search",
-        "esc         clear search, then quit",
-    ]
-    .iter()
-    .map(|l| Line::from(format!(" {l}")))
-    .collect();
-    popup(frame, area, " help ".to_string(), lines, 52);
+    let lines: Vec<Line> = HELP
+        .iter()
+        .map(|line| {
+            if line.starts_with(' ') {
+                Line::from(*line)
+            } else {
+                Line::styled(*line, theme::TITLE)
+            }
+        })
+        .collect();
+    popup(frame, area, "help", lines, 60);
 }
 
 #[cfg(test)]
@@ -304,99 +481,335 @@ mod tests {
     use crate::tui::app::tests::{key, now, sample_app, search, type_text};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::buffer::Buffer;
     use ratatui::crossterm::event::KeyCode;
+    use ratatui::style::{Color, Modifier};
 
-    fn screen(app: &App, width: u16, height: u16) -> Vec<String> {
+    const W: u16 = 80;
+
+    fn draw(app: &App, width: u16, height: u16) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| render(frame, app)).unwrap();
-        let buffer = terminal.backend().buffer();
-        (0..height)
+        terminal
+    }
+
+    fn lines(buffer: &Buffer) -> Vec<String> {
+        let area = buffer.area;
+        (0..area.height)
             .map(|y| {
-                let line: String = (0..width).map(|x| buffer[(x, y)].symbol()).collect();
+                let line: String = (0..area.width).map(|x| buffer[(x, y)].symbol()).collect();
                 line.trim_end().to_string()
             })
             .collect()
     }
 
+    fn screen(app: &App, width: u16, height: u16) -> Vec<String> {
+        lines(draw(app, width, height).backend().buffer())
+    }
+
+    /// Column of `text` in row `y`.
+    fn find_in_row(buffer: &Buffer, y: u16, text: &str) -> Option<u16> {
+        let row = &lines(buffer)[y as usize];
+        row.find(text)
+            .map(|byte| row[..byte].chars().count() as u16)
+    }
+
+    /// Position of the first occurrence of `text`, scanning rows top to bottom.
+    fn find(buffer: &Buffer, text: &str) -> (u16, u16) {
+        (0..buffer.area.height)
+            .find_map(|y| find_in_row(buffer, y, text).map(|x| (x, y)))
+            .unwrap_or_else(|| panic!("{text:?} not on screen:\n{}", lines(buffer).join("\n")))
+    }
+
+    fn top(title: &str, width: u16) -> String {
+        let dashes = width as usize - title.chars().count() - 4;
+        format!("╭ {title} {}╮", "─".repeat(dashes))
+    }
+
+    fn bottom(width: u16) -> String {
+        format!("╰{}╯", "─".repeat(width as usize - 2))
+    }
+
+    fn inside(text: &str, width: u16) -> String {
+        let pad = width as usize - 4 - text.chars().count();
+        format!("│ {text}{} │", " ".repeat(pad))
+    }
+
+    /// One table row at 80 columns: 76 inner cells, tags column 27 wide.
+    fn table_row(
+        marker: &str,
+        state: &str,
+        name: &str,
+        address: &str,
+        tags: &str,
+        last: &str,
+    ) -> String {
+        format!("{marker} {state} {name:<22} {address:<16} {tags:<27} {last:<4}")
+    }
+
     #[test]
     fn main_screen() {
         let app = sample_app(false);
-        let rule = "─".repeat(80);
-        let expected = vec![
-            " mori                                                                   3 hosts"
-                .to_string(),
-            " > █                                                                      3 / 3"
-                .to_string(),
-            rule.clone(),
-            "▶ ● runner                 10.10.20.31                ci".to_string(),
-            "    pg-main-1              10.10.30.11                role:postgres env:prod"
-                .to_string(),
-            "    pg-replica-2           10.10.30.12                role:postgres env:prod"
-                .to_string(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            rule.clone(),
-            " 10.10.20.31".to_string(),
-            " sources: vsphere   last: just now · 1×".to_string(),
-            " notes:".to_string(),
-            rule,
-            " ⏎ connect  / search  space mark  ? help  q quit".to_string(),
+        let tags = "role:postgres env:prod";
+        let mut expected = vec![
+            format!("{:<72}3 hosts", " mori"),
+            top("Search (/ to focus)", W),
+            inside("> Search hosts or tags…", W),
+            bottom(W),
+            top("Hosts 3/3", W),
+            inside(&table_row(" ", " ", "Name", "Address", "Tags", "Last"), W),
+            inside(
+                &table_row("▶", "●", "runner", "10.10.20.31", "ci", "now"),
+                W,
+            ),
+            inside(
+                &table_row(" ", "○", "pg-main-1", "10.10.30.11", tags, ""),
+                W,
+            ),
+            inside(
+                &table_row(" ", "○", "pg-replica-2", "10.10.30.12", tags, ""),
+                W,
+            ),
         ];
-        assert_eq!(screen(&app, 80, 20), expected);
+        expected.extend(std::iter::repeat_n(inside("", W), 4));
+        expected.extend([
+            bottom(W),
+            top("runner", W),
+            inside("10.10.20.31 · vsphere · 1× · last just now", W),
+            inside("note: —", W),
+            bottom(W),
+            " [Host] ⏎ connect • Space mark • / search • ? help • q quit".to_string(),
+            " [Edit] w tags • n note • r rename • a address • e edit hosts.toml • d delete"
+                .to_string(),
+        ]);
+        assert_eq!(screen(&app, W, 20), expected);
     }
 
     #[test]
-    fn small_terminal_hides_detail_pane_and_tags() {
-        let mut app = sample_app(false);
-        search(&mut app, "pg");
-        let rule = "─".repeat(60);
-        assert_eq!(
-            screen(&app, 60, 8),
-            vec![
-                " mori                                               3 hosts".to_string(),
-                " > pg█                                                2 / 3".to_string(),
-                rule.clone(),
-                "▶   pg-main-1              10.10.30.11".to_string(),
-                "    pg-replica-2           10.10.30.12".to_string(),
-                String::new(),
-                rule,
-                " ⏎ connect  / search  space mark  ? help  q quit".to_string(),
-            ]
-        );
+    fn cursor_row_has_a_blue_background() {
+        let app = sample_app(false);
+        let terminal = draw(&app, W, 20);
+        let buffer = terminal.backend().buffer();
+        let (x, y) = find(buffer, "runner");
+        assert_eq!(buffer[(x, y)].bg, Color::Blue);
+        assert_eq!(buffer[(x, y)].fg, Color::White);
+        assert!(buffer[(x, y)].modifier.contains(Modifier::BOLD));
+        let (x, y) = find(buffer, "pg-main-1");
+        assert_eq!(buffer[(x, y)].bg, Color::Reset);
     }
 
     #[test]
-    fn list_scrolls_to_keep_cursor_visible() {
-        let mut app = sample_app(false);
-        app.handle_key(key(KeyCode::Down));
-        app.handle_key(key(KeyCode::Down));
-        let lines = screen(&app, 60, 7);
-        assert_eq!(lines[3], "    pg-main-1              10.10.30.11");
-        assert_eq!(lines[4], "▶   pg-replica-2           10.10.30.12");
+    fn tags_are_colored_by_family() {
+        let app = sample_app(false);
+        let terminal = draw(&app, W, 20);
+        let buffer = terminal.backend().buffer();
+        let (x, y) = find(buffer, "env:prod");
+        assert_eq!(buffer[(x, y)].fg, Color::Red);
+        let (x, y) = find(buffer, "role:postgres");
+        assert_eq!(buffer[(x, y)].fg, Color::Cyan);
     }
 
     #[test]
-    fn marked_hosts_show_plus() {
+    fn marks_and_recency_glyphs_are_colored() {
         let mut app = sample_app(false);
         app.handle_key(key(KeyCode::Tab));
-        assert!(screen(&app, 80, 20)[3].starts_with(" +● runner"));
+        let terminal = draw(&app, W, 20);
+        let buffer = terminal.backend().buffer();
+        let rows = lines(buffer);
+        assert!(rows[6].starts_with("│ ✓ ● runner"), "{}", rows[6]);
+        assert!(rows[7].starts_with("│ ▶ ○ pg-main-1"), "{}", rows[7]);
+        assert_eq!(buffer[(2, 6)].fg, Color::Yellow);
+        assert_eq!(buffer[(4, 6)].fg, Color::Green);
+        assert_eq!(buffer[(4, 8)].fg, Color::DarkGray);
+        assert_eq!(rows[0], format!("{:<61}3 hosts · 1 marked", " mori"));
     }
 
     #[test]
-    fn tag_editor_shows_input_and_suggestions() {
+    fn gone_rows_are_grey_with_a_red_cross_and_missing_addresses_say_so() {
+        let mut app = sample_app(false);
+        let mut inventory = app.inventory.clone();
+        let pg = inventory.hosts.iter_mut().find(|h| h.id == "1").unwrap();
+        let src = pg.src.get_mut("vsphere").unwrap();
+        src.missing_since = Some(now());
+        src.ip = None;
+        app.replace_inventory(inventory);
+
+        let terminal = draw(&app, W, 20);
+        let buffer = terminal.backend().buffer();
+        let (x, y) = find(buffer, "pg-main-1");
+        assert_eq!(buffer[(x, y)].fg, Color::DarkGray);
+        assert_eq!(buffer[(x - 2, y)].symbol(), "✕");
+        assert_eq!(buffer[(x - 2, y)].fg, Color::Red);
+        let tags_x = find_in_row(buffer, y, "role:postgres").unwrap();
+        assert_eq!(
+            buffer[(tags_x, y)].fg,
+            Color::DarkGray,
+            "no tag colors on gone rows"
+        );
+        let (x, y) = find(buffer, "no address");
+        assert!(buffer[(x, y)].modifier.contains(Modifier::ITALIC));
+    }
+
+    #[test]
+    fn search_box_focus_placeholder_and_cursor() {
+        let mut app = sample_app(false);
+        let terminal = draw(&app, W, 20);
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(0, 1)].fg, Color::DarkGray);
+        assert_eq!(buffer[(4, 2)].fg, Color::DarkGray, "placeholder is dim");
+
+        app.handle_key(key(KeyCode::Char('/')));
+        assert_eq!(
+            screen(&app, W, 20)[2],
+            inside(">", W),
+            "no placeholder while typing"
+        );
+        type_text(&mut app, "pg");
+        let mut terminal = draw(&app, W, 20);
+        assert_eq!(lines(terminal.backend().buffer())[2], inside("> pg", W));
+        assert_eq!(terminal.backend().buffer()[(0, 1)].fg, Color::Cyan);
+        terminal.backend_mut().assert_cursor_position((6, 2));
+    }
+
+    #[test]
+    fn empty_results_say_so() {
+        let mut app = sample_app(false);
+        search(&mut app, "zzzz");
+        let text = screen(&app, W, 20).join("\n");
+        assert!(text.contains("╭ Hosts 0/3 "), "{text}");
+        assert!(text.contains("No hosts match"), "{text}");
+    }
+
+    #[test]
+    fn table_scrolls_to_keep_the_cursor_visible() {
+        let mut app = sample_app(false);
+        app.handle_key(key(KeyCode::Char('G')));
+        // 10 rows: header, search box, a 5-row table (2 host rows), one keybar line.
+        let rows = screen(&app, 60, 10);
+        assert!(rows[6].starts_with("│   ○ pg-main-1"), "{}", rows[6]);
+        assert!(rows[7].starts_with("│ ▶ ○ pg-replica-2"), "{}", rows[7]);
+    }
+
+    #[test]
+    fn host_rows_matches_the_table() {
+        assert_eq!(host_rows(Rect::new(0, 0, 80, 20)), 7);
+        assert_eq!(host_rows(Rect::new(0, 0, 80, 24)), 11);
+        assert_eq!(host_rows(Rect::new(0, 0, 60, 10)), 2);
+    }
+
+    #[test]
+    fn narrow_terminal_hides_tags() {
+        let rows = screen(&sample_app(false), 60, 20);
+        assert!(!rows[5].contains("Tags"), "{}", rows[5]);
+        assert!(!rows.join("\n").contains("role:postgres"));
+    }
+
+    #[test]
+    fn short_terminal_drops_detail_then_second_keybar_line() {
+        let mut app = sample_app(false);
+        search(&mut app, "pg");
+
+        let rows = screen(&app, 60, 16);
+        assert!(
+            rows[10].starts_with("╭ "),
+            "detail box at 16 rows: {}",
+            rows[10]
+        );
+        assert_eq!(rows[13], bottom(60));
+
+        let rows = screen(&app, 60, 15);
+        assert_eq!(rows[12], bottom(60), "table ends right above the keybar");
+        assert!(rows[13].starts_with(" [Host]"));
+        assert!(rows[14].starts_with(" [Edit]"));
+
+        let rows = screen(&app, 60, 12);
+        assert_eq!(rows[4], top("Hosts 2/3", 60));
+        assert_eq!(rows[9], bottom(60));
+        assert!(rows[10].starts_with(" [Host]"));
+        assert!(rows[11].starts_with(" [Edit]"));
+
+        let rows = screen(&app, 60, 11);
+        assert_eq!(rows[9], bottom(60));
+        assert!(rows[10].starts_with(" [Host]"));
+    }
+
+    #[test]
+    fn detail_box_shows_fqdn_facts_and_note() {
+        let mut app = sample_app(false);
+        let mut inventory = app.inventory.clone();
+        let runner = inventory.hosts.iter_mut().find(|h| h.id == "3").unwrap();
+        runner.notes = Some("backups at 02:00".into());
+        let src = runner.src.get_mut("vsphere").unwrap();
+        src.fqdn = Some("runner3.ipa.internal".into());
+        src.folder = Some("/DC1/vm".into());
+        app.replace_inventory(inventory);
+
+        let rows = screen(&app, W, 20);
+        assert_eq!(rows[14], top("runner3.ipa.internal", W));
+        assert_eq!(
+            rows[15],
+            inside("10.10.20.31 · /DC1/vm · vsphere · 1× · last just now", W)
+        );
+        assert_eq!(rows[16], inside("note: backups at 02:00", W));
+    }
+
+    #[test]
+    fn keybar_shows_tmux_only_inside_tmux() {
+        assert_eq!(
+            screen(&sample_app(true), W, 20)[18],
+            " [Host] ⏎ connect • t tmux • Space mark • / search • ? help • q quit"
+        );
+        assert!(!screen(&sample_app(false), W, 20)[18].contains("tmux"));
+    }
+
+    #[test]
+    fn keybar_colors() {
+        let app = sample_app(false);
+        let terminal = draw(&app, W, 20);
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(1, 18)].fg, Color::Cyan, "[Host] label");
+        assert_eq!(buffer[(8, 18)].fg, Color::Yellow, "⏎ key");
+        assert_eq!(buffer[(10, 18)].fg, Color::DarkGray, "description");
+    }
+
+    #[test]
+    fn keybar_follows_the_mode() {
+        let mut app = sample_app(false);
+        app.handle_key(key(KeyCode::Char('/')));
+        let rows = screen(&app, W, 20);
+        assert_eq!(
+            rows[18],
+            " [Search] ⏎ keep filter • Esc clear filter • ^u clear text • ↑↓ move"
+        );
+        assert_eq!(rows[19], "");
+    }
+
+    #[test]
+    fn status_shows_in_the_header_in_yellow() {
+        let mut app = sample_app(false);
+        app.set_status("Saved");
+        let terminal = draw(&app, W, 20);
+        let buffer = terminal.backend().buffer();
+        assert_eq!(lines(buffer)[0], format!("{:<74}Saved", " mori"));
+        assert_eq!(buffer[(74, 0)].fg, Color::Yellow);
+    }
+
+    #[test]
+    fn tag_editor_shows_input_and_highlights_the_first_suggestion() {
         let mut app = sample_app(false);
         app.handle_key(key(KeyCode::Char('w')));
         type_text(&mut app, "ro");
-        let text = screen(&app, 80, 20).join("\n");
-        assert!(text.contains(" > ci ro█"), "{text}");
-        assert!(text.contains("   role:postgres"), "{text}");
-        assert!(text.contains(" ⏎ save  tab complete  esc cancel"), "{text}");
+        let terminal = draw(&app, W, 20);
+        let buffer = terminal.backend().buffer();
+        let rows = lines(buffer);
+        let text = rows.join("\n");
+        assert!(text.contains("╭ runner ─"), "{text}");
+        let (x, y) = find(buffer, "╭ runner");
+        assert_eq!(buffer[(x, y)].fg, Color::Cyan, "popup border");
+        let input = rows.iter().position(|r| r.contains("> ci ro█")).unwrap() as u16;
+        let x = find_in_row(buffer, input + 1, "role:postgres").unwrap();
+        assert_eq!(buffer[(x, input + 1)].fg, Color::Yellow);
+        assert_eq!(rows[18], " [Edit] ⏎ save • Tab complete • Esc cancel");
     }
 
     #[test]
@@ -405,43 +818,28 @@ mod tests {
         app.handle_key(key(KeyCode::Tab));
         app.handle_key(key(KeyCode::Tab));
         app.handle_key(key(KeyCode::Char('w')));
-        let text = screen(&app, 80, 20).join("\n");
-        assert!(text.contains("┌ 2 hosts ──"), "{text}");
-        assert!(text.contains(" tags: +add -remove"), "{text}");
+        let text = screen(&app, W, 20).join("\n");
+        assert!(text.contains("╭ 2 hosts ─"), "{text}");
+        assert!(text.contains("tags: +add -remove"), "{text}");
     }
 
     #[test]
     fn delete_confirmation() {
         let mut app = sample_app(false);
         app.handle_key(key(KeyCode::Char('d')));
-        assert!(
-            screen(&app, 80, 20)
-                .join("\n")
-                .contains(" Delete this host? [y/N]")
-        );
+        let rows = screen(&app, W, 20);
+        assert!(rows.join("\n").contains("Delete this host? [y/N]"));
+        assert_eq!(rows[18], " [Delete] y delete • any other key cancel");
     }
 
     #[test]
     fn help_popup() {
         let mut app = sample_app(false);
         app.handle_key(key(KeyCode::Char('?')));
-        let text = screen(&app, 80, 20).join("\n");
-        assert!(text.contains("┌ help ──"), "{text}");
+        let text = screen(&app, W, 20).join("\n");
+        assert!(text.contains("╭ help ─"), "{text}");
         assert!(text.contains("is:recent   is:untagged   is:gone"), "{text}");
-    }
-
-    #[test]
-    fn status_replaces_footer_hint() {
-        let mut app = sample_app(false);
-        app.set_status("Saved");
-        assert_eq!(screen(&app, 80, 20)[19], " Saved");
-    }
-
-    #[test]
-    fn empty_results_detail() {
-        let mut app = sample_app(false);
-        search(&mut app, "zzzz");
-        assert_eq!(screen(&app, 80, 20)[15], " no matching hosts");
+        assert!(text.contains("j k ↑ ↓"), "{text}");
     }
 
     #[test]
@@ -451,6 +849,15 @@ mod tests {
         assert_eq!(ago(t, t - Duration::minutes(5)), "5m ago");
         assert_eq!(ago(t, t - Duration::hours(3)), "3h ago");
         assert_eq!(ago(t, t - Duration::days(2)), "2d ago");
+    }
+
+    #[test]
+    fn ago_short_formats() {
+        let t = now();
+        assert_eq!(ago_short(t, t - Duration::seconds(30)), "now");
+        assert_eq!(ago_short(t, t - Duration::minutes(5)), "5m");
+        assert_eq!(ago_short(t, t - Duration::hours(18)), "18h");
+        assert_eq!(ago_short(t, t - Duration::days(2)), "2d");
     }
 
     #[test]

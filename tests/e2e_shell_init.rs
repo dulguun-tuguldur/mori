@@ -51,7 +51,7 @@ fn keybinding_opens_mori_with_the_typed_words_and_runs_the_choice() {
     zsh.send("legacy");
     zsh.send("\x07"); // ^g
     // Only legacy-ftp matches, so the typed word became the query.
-    zsh.wait_for("1 / 4");
+    zsh.wait_for("Hosts 1/4");
     zsh.send("\r");
     zsh.wait_until("zsh runs the chosen ssh command", || {
         !env.ssh_calls().is_empty()
@@ -72,8 +72,12 @@ fn esc_in_the_widget_leaves_the_command_line_alone() {
     zsh.wait_for("loaded");
 
     zsh.send("\x07");
-    zsh.wait_for("4 / 4");
-    zsh.press_esc();
+    zsh.wait_for("Hosts 4/4");
+    // A lone ESC is only read as the Esc key if the TUI reads it before anything
+    // else arrives; wait for the shell prompt to reappear (proof mori quit) instead
+    // of a fixed delay, since the boxed table can take a moment to finish drawing.
+    zsh.send("\x1b");
+    zsh.wait_for("ready> ");
     zsh.send("echo st''ill-here\r");
     zsh.wait_for("still-here");
     assert!(env.ssh_calls().is_empty());
