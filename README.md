@@ -11,19 +11,22 @@ an SSH client — it always hands off to the system `ssh`, so your agent, `~/.ss
 ProxyJump, ControlMaster, and known_hosts behavior all keep working.
 
 ```
-┌ mori ──────────────────────────────────────────── 112 hosts ─┐
-│ > env:prod pg█                                    3 / 112    │
-├──────────────────────────────────────────────────────────────┤
-│ ● pg-main-1       10.10.30.11   role:postgres env:prod foo   │
-│ ● pg-replica-2    10.10.30.12   role:postgres env:prod foo   │
-│ ▶ pg-analytics    10.10.30.40   role:postgres env:prod ⚠ gone│
-├──────────────────────────────────────────────────────────────┤
-│ pg-replica-2.ipa.internal · 10.10.30.12 · /DC1/vm/Misc       │
-│ sources: vsphere freeipa netbox   last: 2h ago · 14×         │
-│ notes: streaming replica of pg-main-1, backups 02:00         │
-├──────────────────────────────────────────────────────────────┤
-│ ⏎ actions  tab select  ? help  esc quit                      │
-└──────────────────────────────────────────────────────────────┘
+ mori                                        3 hosts
+╭ Search (/ to focus) ──────────────────────────────╮
+│ > env:prod                                        │
+╰───────────────────────────────────────────────────╯
+╭ Hosts 3/3 ────────────────────────────────────────╮
+│      Name          Address       Tags       Last  │
+│    ● pg-main-1     10.10.30.11   postgres         │
+│ ▶  ● pg-replica-2  10.10.30.12   postgres    2h   │
+│    ✕ pg-analytics  no address    postgres         │
+╰───────────────────────────────────────────────────╯
+╭ pg-replica-2.ipa.internal ────────────────────────╮
+│ 10.10.30.12 · vsphere · 1× · last 2h ago          │
+│ note: streaming replica of pg-main-1              │
+╰───────────────────────────────────────────────────╯
+ [Host] ⏎ connect • Space mark • / search • ? help • q quit
+ [Edit] w tags • n note • r rename • a address • e edit hosts.toml • d delete
 ```
 
 ## Install
