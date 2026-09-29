@@ -260,6 +260,7 @@ impl App {
             KeyCode::Tab => self.toggle_mark(),
             KeyCode::Char('u') if ctrl => self.move_cursor(-half_page),
             KeyCode::Char('d') if ctrl => self.move_cursor(half_page),
+            // Swallows ^j/^k/^n/^p etc. before the letter arms below can match them.
             KeyCode::Char(_) if ctrl || alt => {}
             KeyCode::Char('j') => self.move_cursor(1),
             KeyCode::Char('k') => self.move_cursor(-1),
