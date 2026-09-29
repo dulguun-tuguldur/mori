@@ -137,8 +137,8 @@ Top to bottom:
 │ 192.168.2.204 · /Main DC/vm · vsphere · 1× · last 18h ago     │
 │ note: —                                                       │
 ╰───────────────────────────────────────────────────────────────╯
- [Host] ⏎ connect • t tmux • Space mark • / search
- [Edit] w tags • n note • r rename • a address • e edit • d delete • ? help • q quit
+ [Host] ⏎ connect • t tmux • Space mark • / search • ? help • q quit
+ [Edit] w tags • n note • r rename • a address • e edit hosts.toml • d delete
 ```
 
 1. **Header** (1 row): `mori` bold on the left. On the right, the status
@@ -158,8 +158,8 @@ Top to bottom:
    - Name: display name, truncated with `…`.
    - Address: `connect_target()`, or `no address`.
    - Tags: effective tags, each colored by family, space separated, truncated
-     at the column edge. Hidden when the terminal is narrower than 80 columns
-     (today's `show_tags` rule).
+     at the column edge. Hidden when the terminal is narrower than 70 columns
+     (today's `TAGS_MIN_WIDTH`).
    - Last: `ago(now, last_used)` short form (`18h`, `2d`), blank if never used.
    An empty result shows `No hosts match` dim, centered in the table.
 4. **Detail box** (4 rows, rounded border): title is the current host's FQDN,
@@ -167,8 +167,14 @@ Top to bottom:
    `N×` uses · `last … ago`. Line 2: `note: ` then the note or `—`. Absent
    parts are skipped rather than shown blank. With no current host the box
    is empty.
-5. **Keybar** (2 rows): the two lines above. Keys that cannot apply right now
-   (for example `t` outside tmux) are left out.
+5. **Keybar** (2 rows): the two lines above in list mode. Keys that cannot
+   apply right now (for example `t` outside tmux) are left out. Other modes
+   show one line of their own keys instead:
+   - search: `[Search] ⏎ keep filter • Esc clear filter • ^u clear text • ↑↓ move`
+   - tag editor: `[Edit] ⏎ save • Tab complete • Esc cancel`
+   - other editors: `[Edit] ⏎ save • Esc cancel`
+   - delete: `[Delete] y delete • any other key cancel`
+   - help: `[Help] any key close`
 
 Terminals shorter than 16 rows drop the detail box first, then the keybar's
 second line, so the table always keeps at least 3 host rows.
@@ -203,7 +209,7 @@ Tag colors, by `theme::tag_style(tag)`:
 | `env:prod` | `Red`, bold |
 | `env:stg`, `env:staging` | `Yellow` |
 | `env:dev`, `env:test` | `Green` |
-| `env:dr` | `Blue` |
+| `env:dr` | `LightBlue` (plain `Blue` would vanish on the cursor row) |
 | other `env:*` | `LightRed` |
 | `role:*` | `Cyan` |
 | `app:*` | `Magenta` |
