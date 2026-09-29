@@ -20,7 +20,7 @@ fn env_with_inventory() -> TestEnv {
 fn enter_enter_connects_to_the_selected_host() {
     let env = env_with_inventory();
     let mut tui = env.tui(&[]);
-    tui.send("replica");
+    tui.send("/replica\r");
     tui.wait_for("1 / 4");
     tui.send("\r");
     tui.wait_for("c  connect");
@@ -73,7 +73,7 @@ fn pick_cancelled_with_esc_exits_non_zero() {
 fn tagging_in_the_tui_saves_hosts_toml() {
     let env = env_with_inventory();
     let mut tui = env.tui(&[]);
-    tui.send("runner");
+    tui.send("/runner\r");
     tui.wait_for("1 / 4");
     tui.send("\r");
     tui.wait_for("g  edit tags");
@@ -97,7 +97,7 @@ fn return_mode_comes_back_to_the_list() {
     let env = env_with_inventory();
     env.write_config("strip_domains = [\"ipa.internal\"]\nlaunch_mode = \"return\"\n");
     let mut tui = env.tui(&[]);
-    tui.send("legacy");
+    tui.send("/legacy\r");
     tui.wait_for("1 / 4");
     tui.send("\r");
     tui.wait_for("c  connect");
@@ -114,7 +114,7 @@ fn return_mode_comes_back_to_the_list() {
 fn tmux_action_opens_a_window_and_keeps_the_tui() {
     let env = env_with_inventory();
     let mut tui = env.tui_shell("TMUX=/tmp/tmux-test,1,0 \"$MORI\"");
-    tui.send("runner");
+    tui.send("/runner\r");
     tui.wait_for("1 / 4");
     tui.send("\r");
     tui.wait_for("t  open in tmux window");

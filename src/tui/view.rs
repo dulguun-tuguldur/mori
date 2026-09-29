@@ -48,7 +48,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     render_footer(frame, rows[next + 1], app);
 
     match &app.mode {
-        Mode::List => {}
+        Mode::List | Mode::Search => {}
         Mode::Menu { selected } => render_menu(frame, area, app, *selected),
         Mode::Input { field, text } => render_input(frame, area, app, *field, text),
         Mode::ConfirmDelete => render_confirm(frame, area, app),
@@ -202,6 +202,7 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     let text = match (&app.status, &app.mode) {
         (Some(status), _) => format!(" {status}"),
         (None, Mode::List) => " ⏎ actions  tab select  ^u clear  ? help  esc quit".to_string(),
+        (None, Mode::Search) => " ⏎ done  esc clear  ^u clear".to_string(),
         (None, Mode::Menu { .. }) => " ⏎ run  letter picks  esc back".to_string(),
         (
             None,
@@ -319,7 +320,7 @@ fn render_help(frame: &mut Frame, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::app::tests::{ctrl, key, now, sample_app, type_text};
+    use crate::tui::app::tests::{key, now, sample_app, search, type_text};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::KeyCode;
@@ -372,7 +373,7 @@ mod tests {
     #[test]
     fn small_terminal_hides_detail_pane_and_tags() {
         let mut app = sample_app(false);
-        type_text(&mut app, "pg");
+        search(&mut app, "pg");
         let rule = "─".repeat(60);
         assert_eq!(
             screen(&app, 60, 8),
@@ -473,8 +474,7 @@ mod tests {
     #[test]
     fn empty_results_detail() {
         let mut app = sample_app(false);
-        type_text(&mut app, "zzzz");
-        app.handle_key(ctrl('j'));
+        search(&mut app, "zzzz");
         assert_eq!(screen(&app, 80, 20)[15], " no matching hosts");
     }
 
