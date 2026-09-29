@@ -49,7 +49,6 @@ pub fn render(frame: &mut Frame, app: &App) {
 
     match &app.mode {
         Mode::List | Mode::Search => {}
-        Mode::Menu { selected } => render_menu(frame, area, app, *selected),
         Mode::Input { field, text } => render_input(frame, area, app, *field, text),
         Mode::ConfirmDelete => render_confirm(frame, area, app),
         Mode::Help => render_help(frame, area),
@@ -201,9 +200,8 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
 fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     let text = match (&app.status, &app.mode) {
         (Some(status), _) => format!(" {status}"),
-        (None, Mode::List) => " ⏎ actions  tab select  ^u clear  ? help  esc quit".to_string(),
+        (None, Mode::List) => " ⏎ connect  / search  space mark  ? help  q quit".to_string(),
         (None, Mode::Search) => " ⏎ done  esc clear  ^u clear".to_string(),
-        (None, Mode::Menu { .. }) => " ⏎ run  letter picks  esc back".to_string(),
         (
             None,
             Mode::Input {
@@ -248,23 +246,6 @@ fn targets_title(app: &App) -> String {
             .unwrap_or_default(),
         many => format!(" {} hosts ", many.len()),
     }
-}
-
-fn render_menu(frame: &mut Frame, area: Rect, app: &App, selected: usize) {
-    let lines: Vec<Line> = app
-        .menu_actions()
-        .iter()
-        .enumerate()
-        .map(|(i, action)| {
-            let text = format!(" {}  {}", action.key(), action.label());
-            if i == selected {
-                Line::styled(text, Style::new().add_modifier(Modifier::REVERSED))
-            } else {
-                Line::from(text)
-            }
-        })
-        .collect();
-    popup(frame, area, targets_title(app), lines, 32);
 }
 
 fn render_input(frame: &mut Frame, area: Rect, app: &App, field: Field, text: &str) {
@@ -365,7 +346,7 @@ mod tests {
             " sources: vsphere   last: just now · 1×".to_string(),
             " notes:".to_string(),
             rule,
-            " ⏎ actions  tab select  ^u clear  ? help  esc quit".to_string(),
+            " ⏎ connect  / search  space mark  ? help  q quit".to_string(),
         ];
         assert_eq!(screen(&app, 80, 20), expected);
     }
@@ -385,7 +366,7 @@ mod tests {
                 "    pg-replica-2           10.10.30.12".to_string(),
                 String::new(),
                 rule,
-                " ⏎ actions  tab select  ^u clear  ? help  esc quit".to_string(),
+                " ⏎ connect  / search  space mark  ? help  q quit".to_string(),
             ]
         );
     }
@@ -408,22 +389,9 @@ mod tests {
     }
 
     #[test]
-    fn menu_popup_lists_actions_with_connect_selected() {
-        let mut app = sample_app(true);
-        app.handle_key(key(KeyCode::Enter));
-        let text = screen(&app, 80, 20).join("\n");
-        assert!(text.contains("┌ runner ──"), "{text}");
-        assert!(text.contains(" c  connect"), "{text}");
-        assert!(text.contains(" t  open in tmux window"), "{text}");
-        assert!(text.contains(" d  delete"), "{text}");
-        assert!(text.contains(" ⏎ run  letter picks  esc back"), "{text}");
-    }
-
-    #[test]
     fn tag_editor_shows_input_and_suggestions() {
         let mut app = sample_app(false);
-        app.handle_key(key(KeyCode::Enter));
-        app.handle_key(key(KeyCode::Char('g')));
+        app.handle_key(key(KeyCode::Char('w')));
         type_text(&mut app, "ro");
         let text = screen(&app, 80, 20).join("\n");
         assert!(text.contains(" > ci ro█"), "{text}");
@@ -436,8 +404,7 @@ mod tests {
         let mut app = sample_app(false);
         app.handle_key(key(KeyCode::Tab));
         app.handle_key(key(KeyCode::Tab));
-        app.handle_key(key(KeyCode::Enter));
-        app.handle_key(key(KeyCode::Char('g')));
+        app.handle_key(key(KeyCode::Char('w')));
         let text = screen(&app, 80, 20).join("\n");
         assert!(text.contains("┌ 2 hosts ──"), "{text}");
         assert!(text.contains(" tags: +add -remove"), "{text}");
@@ -446,7 +413,6 @@ mod tests {
     #[test]
     fn delete_confirmation() {
         let mut app = sample_app(false);
-        app.handle_key(key(KeyCode::Enter));
         app.handle_key(key(KeyCode::Char('d')));
         assert!(
             screen(&app, 80, 20)

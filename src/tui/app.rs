@@ -14,6 +14,9 @@ use crate::tags;
 /// How many tag suggestions the tag editor shows.
 pub const SUGGESTION_LIMIT: usize = 5;
 
+/// Status shown when a single-host action is used with several hosts marked.
+const SINGLE_HOST_ONLY: &str = "Needs a single host";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum How {
     /// Use the configured launch_mode.
@@ -31,46 +34,6 @@ pub enum Effect {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    Connect,
-    Tmux,
-    Tag,
-    Note,
-    Rename,
-    Address,
-    EditFile,
-    Delete,
-}
-
-impl Action {
-    pub fn key(self) -> char {
-        match self {
-            Action::Connect => 'c',
-            Action::Tmux => 't',
-            Action::Tag => 'g',
-            Action::Note => 'n',
-            Action::Rename => 'r',
-            Action::Address => 'a',
-            Action::EditFile => 'e',
-            Action::Delete => 'd',
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Action::Connect => "connect",
-            Action::Tmux => "open in tmux window",
-            Action::Tag => "edit tags",
-            Action::Note => "edit note",
-            Action::Rename => "rename",
-            Action::Address => "set address",
-            Action::EditFile => "edit hosts.toml",
-            Action::Delete => "delete",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Tags,
     Note,
@@ -83,9 +46,6 @@ pub enum Mode {
     List,
     /// Typing edits the query; `⏎` or `Esc` returns to the list.
     Search,
-    Menu {
-        selected: usize,
-    },
     Input {
         field: Field,
         text: String,
@@ -189,21 +149,6 @@ impl App {
         self.marked.retain(|id| hosts.iter().any(|h| &h.id == id));
     }
 
-    /// Actions offered in the menu for the current targets.
-    pub fn menu_actions(&self) -> Vec<Action> {
-        let single = self.targets().len() == 1;
-        let mut actions = vec![Action::Connect];
-        if self.in_tmux && single {
-            actions.push(Action::Tmux);
-        }
-        actions.push(Action::Tag);
-        if single {
-            actions.extend([Action::Note, Action::Rename, Action::Address]);
-        }
-        actions.extend([Action::EditFile, Action::Delete]);
-        actions
-    }
-
     /// Tag suggestions for the tag editor; empty in every other mode.
     pub fn suggestions(&self) -> Vec<String> {
         match &self.mode {
@@ -227,7 +172,6 @@ impl App {
         match self.mode.clone() {
             Mode::List => self.list_key(key),
             Mode::Search => self.search_key(key),
-            Mode::Menu { selected } => self.menu_key(key, selected),
             Mode::Input { field, text } => self.input_key(key, field, text),
             Mode::ConfirmDelete => self.confirm_key(key),
             Mode::Help => {
@@ -239,16 +183,10 @@ impl App {
 
     fn list_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let half_page = (self.page_rows / 2).max(1) as isize;
         match key.code {
-            KeyCode::Enter if ctrl || shift => return self.connect(How::Default),
-            KeyCode::Enter => {
-                if !self.targets().is_empty() {
-                    self.mode = Mode::Menu { selected: 0 };
-                }
-            }
+            KeyCode::Enter => return self.connect(How::Default),
             KeyCode::Esc if self.query.is_empty() => return vec![Effect::Quit],
             KeyCode::Esc => self.set_query(String::new()),
             KeyCode::Up => self.move_cursor(-1),
@@ -270,6 +208,15 @@ impl App {
             KeyCode::Char('/') => self.mode = Mode::Search,
             KeyCode::Char('?') => self.mode = Mode::Help,
             KeyCode::Char('q') => return vec![Effect::Quit],
+            KeyCode::Char('t') => return self.open_in_tmux(),
+            KeyCode::Char('w') => self.edit_tags(),
+            KeyCode::Char('n') => self.edit_single(Field::Note),
+            KeyCode::Char('r') => self.edit_single(Field::Name),
+            KeyCode::Char('a') => self.edit_single(Field::Address),
+            KeyCode::Char('e') => return vec![Effect::OpenEditor],
+            KeyCode::Char('d') if !self.targets().is_empty() => {
+                self.mode = Mode::ConfirmDelete;
+            }
             _ => {}
         }
         Vec::new()
@@ -328,91 +275,65 @@ impl App {
         self.move_cursor(1);
     }
 
-    fn menu_key(&mut self, key: KeyEvent, selected: usize) -> Vec<Effect> {
-        let actions = self.menu_actions();
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let last = actions.len() - 1;
-        match key.code {
-            KeyCode::Esc => self.mode = Mode::List,
-            KeyCode::Up => {
-                self.mode = Mode::Menu {
-                    selected: selected.saturating_sub(1),
-                }
-            }
-            KeyCode::Down => {
-                self.mode = Mode::Menu {
-                    selected: (selected + 1).min(last),
-                }
-            }
-            KeyCode::Char('p' | 'k') if ctrl => {
-                self.mode = Mode::Menu {
-                    selected: selected.saturating_sub(1),
-                }
-            }
-            KeyCode::Char('n' | 'j') if ctrl => {
-                self.mode = Mode::Menu {
-                    selected: (selected + 1).min(last),
-                }
-            }
-            KeyCode::Enter => return self.run_action(actions[selected]),
-            KeyCode::Char(c) => {
-                if let Some(action) = actions.iter().find(|a| a.key() == c) {
-                    return self.run_action(*action);
-                }
-            }
-            _ => {}
+    /// `t`: opens the current host in a new tmux window.
+    fn open_in_tmux(&mut self) -> Vec<Effect> {
+        let count = self.targets().len();
+        if count == 0 {
+            return Vec::new();
         }
-        Vec::new()
+        if !self.in_tmux {
+            self.set_status("Not inside tmux");
+            return Vec::new();
+        }
+        if count > 1 {
+            self.set_status(SINGLE_HOST_ONLY);
+            return Vec::new();
+        }
+        self.connect(How::Tmux)
     }
 
-    fn run_action(&mut self, action: Action) -> Vec<Effect> {
-        self.mode = Mode::List;
+    /// `w`: one host edits its full tag list; several hosts take +add/-remove changes.
+    fn edit_tags(&mut self) {
         let targets = self.targets();
-        let single = targets.len() == 1;
-        let current = |app: &App, get: fn(&Host) -> Option<String>| -> String {
-            app.host(&targets[0]).and_then(get).unwrap_or_default()
-        };
-        match action {
-            Action::Connect => return self.connect(How::Default),
-            Action::Tmux => return self.connect(How::Tmux),
-            Action::Tag => {
-                let text = if single {
-                    let tags = current(self, |h| Some(h.tags.join(" ")));
-                    if tags.is_empty() {
-                        tags
-                    } else {
-                        format!("{tags} ")
-                    }
+        let text = match targets.as_slice() {
+            [] => return,
+            [id] => {
+                let tags = self.host(id).map(|h| h.tags.join(" ")).unwrap_or_default();
+                if tags.is_empty() {
+                    tags
                 } else {
-                    String::new()
-                };
-                self.mode = Mode::Input {
-                    field: Field::Tags,
-                    text,
-                };
-            }
-            Action::Note => {
-                self.mode = Mode::Input {
-                    field: Field::Note,
-                    text: current(self, |h| h.notes.clone()),
+                    format!("{tags} ")
                 }
             }
-            Action::Rename => {
-                self.mode = Mode::Input {
-                    field: Field::Name,
-                    text: current(self, |h| h.name.clone()),
-                }
+            _ => String::new(),
+        };
+        self.mode = Mode::Input {
+            field: Field::Tags,
+            text,
+        };
+    }
+
+    /// `n`, `r`, `a`: edits one field of a single host, starting from its current value.
+    fn edit_single(&mut self, field: Field) {
+        let targets = self.targets();
+        let id = match targets.as_slice() {
+            [] => return,
+            [id] => id,
+            _ => {
+                self.set_status(SINGLE_HOST_ONLY);
+                return;
             }
-            Action::Address => {
-                self.mode = Mode::Input {
-                    field: Field::Address,
-                    text: current(self, |h| h.address.clone()),
-                }
-            }
-            Action::EditFile => return vec![Effect::OpenEditor],
-            Action::Delete => self.mode = Mode::ConfirmDelete,
-        }
-        Vec::new()
+        };
+        let text = self
+            .host(id)
+            .and_then(|h| match field {
+                Field::Note => h.notes.clone(),
+                Field::Name => h.name.clone(),
+                Field::Address => h.address.clone(),
+                Field::Tags => None,
+            })
+            .unwrap_or_default();
+        self.mode = Mode::Input { field, text };
     }
 
     fn connect(&mut self, how: How) -> Vec<Effect> {
@@ -619,24 +540,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn enter_enter_connects_with_default_mode() {
+    fn enter_connects_directly_whatever_the_modifiers() {
         let mut app = sample_app(false);
-        assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
-        assert_eq!(app.mode, Mode::Menu { selected: 0 });
         assert_eq!(
             app.handle_key(key(KeyCode::Enter)),
             connect(&["3"], How::Default)
         );
+        for modifiers in [KeyModifiers::SHIFT, KeyModifiers::CONTROL] {
+            assert_eq!(
+                app.handle_key(KeyEvent::new(KeyCode::Enter, modifiers)),
+                connect(&["3"], How::Default)
+            );
+        }
         assert_eq!(app.mode, Mode::List);
-    }
-
-    #[test]
-    fn shift_or_ctrl_enter_connects_directly() {
-        let mut app = sample_app(false);
-        let shift_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT);
-        assert_eq!(app.handle_key(shift_enter), connect(&["3"], How::Default));
-        let ctrl_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
-        assert_eq!(app.handle_key(ctrl_enter), connect(&["3"], How::Default));
     }
 
     #[test]
@@ -648,9 +564,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn menu_letter_picks_action() {
+    fn t_opens_a_tmux_window_inside_tmux() {
         let mut app = sample_app(true);
-        app.handle_key(key(KeyCode::Enter));
         assert_eq!(
             app.handle_key(key(KeyCode::Char('t'))),
             connect(&["3"], How::Tmux)
@@ -658,62 +573,40 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn menu_arrows_then_enter() {
+    fn t_refuses_outside_tmux_and_for_several_hosts() {
         let mut app = sample_app(false);
-        app.handle_key(key(KeyCode::Enter));
-        app.handle_key(key(KeyCode::Down));
-        assert_eq!(app.mode, Mode::Menu { selected: 1 });
-        app.handle_key(key(KeyCode::Enter));
-        assert_eq!(
-            app.mode,
-            Mode::Input {
-                field: Field::Tags,
-                text: "ci ".into()
-            }
-        );
-    }
+        assert!(app.handle_key(key(KeyCode::Char('t'))).is_empty());
+        assert_eq!(app.status.as_deref(), Some("Not inside tmux"));
 
-    #[test]
-    fn menu_hides_tmux_outside_tmux_and_single_host_actions_for_many() {
-        let mut app = sample_app(false);
-        assert_eq!(
-            app.menu_actions(),
-            vec![
-                Action::Connect,
-                Action::Tag,
-                Action::Note,
-                Action::Rename,
-                Action::Address,
-                Action::EditFile,
-                Action::Delete
-            ]
-        );
+        let mut app = sample_app(true);
         app.handle_key(key(KeyCode::Tab));
         app.handle_key(key(KeyCode::Tab));
-        assert_eq!(
-            app.menu_actions(),
-            vec![
-                Action::Connect,
-                Action::Tag,
-                Action::EditFile,
-                Action::Delete
-            ]
-        );
+        assert!(app.handle_key(key(KeyCode::Char('t'))).is_empty());
+        assert_eq!(app.status.as_deref(), Some("Needs a single host"));
+        assert_eq!(app.marked.len(), 2);
     }
 
     #[test]
-    fn esc_closes_menu() {
+    fn single_host_editors_refuse_with_several_marked() {
         let mut app = sample_app(false);
-        app.handle_key(key(KeyCode::Enter));
-        assert!(app.handle_key(key(KeyCode::Esc)).is_empty());
-        assert_eq!(app.mode, Mode::List);
+        app.handle_key(key(KeyCode::Tab));
+        app.handle_key(key(KeyCode::Tab));
+        for letter in ['n', 'r', 'a'] {
+            assert!(app.handle_key(key(KeyCode::Char(letter))).is_empty());
+            assert_eq!(app.mode, Mode::List);
+            assert_eq!(app.status.as_deref(), Some("Needs a single host"));
+        }
     }
 
     #[test]
-    fn ctrl_c_quits_from_any_mode() {
-        let mut app = sample_app(false);
-        app.handle_key(key(KeyCode::Enter));
-        assert_eq!(app.handle_key(ctrl('c')), vec![Effect::Quit]);
+    fn host_actions_do_nothing_without_hosts() {
+        let mut app = sample_app(true);
+        search(&mut app, "zzzz");
+        for letter in ['t', 'w', 'n', 'r', 'a', 'd'] {
+            assert!(app.handle_key(key(KeyCode::Char(letter))).is_empty());
+            assert_eq!(app.mode, Mode::List);
+            assert_eq!(app.status, None);
+        }
     }
 
     #[test]
@@ -895,7 +788,6 @@ pub(crate) mod tests {
         let mut app = sample_app(false);
         app.handle_key(key(KeyCode::Tab));
         app.handle_key(key(KeyCode::Tab));
-        app.handle_key(key(KeyCode::Enter));
         assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
         assert_eq!(
             app.status.as_deref(),
@@ -909,7 +801,6 @@ pub(crate) mod tests {
         let mut app = sample_app(true);
         app.handle_key(key(KeyCode::Tab));
         app.handle_key(key(KeyCode::Tab));
-        app.handle_key(key(KeyCode::Enter));
         assert_eq!(
             app.handle_key(key(KeyCode::Enter)),
             connect(&["3", "1"], How::Tmux)
@@ -920,8 +811,7 @@ pub(crate) mod tests {
     #[test]
     fn single_host_tag_editor_replaces_tags() {
         let mut app = sample_app(false);
-        app.handle_key(key(KeyCode::Enter));
-        app.handle_key(key(KeyCode::Char('g')));
+        app.handle_key(key(KeyCode::Char('w')));
         type_text(&mut app, "project:foo");
         assert_eq!(
             app.handle_key(key(KeyCode::Enter)),
@@ -938,8 +828,7 @@ pub(crate) mod tests {
         let mut app = sample_app(false);
         app.handle_key(key(KeyCode::Tab));
         app.handle_key(key(KeyCode::Tab));
-        app.handle_key(key(KeyCode::Enter));
-        app.handle_key(key(KeyCode::Char('g')));
+        app.handle_key(key(KeyCode::Char('w')));
         assert_eq!(
             app.mode,
             Mode::Input {
@@ -962,8 +851,7 @@ pub(crate) mod tests {
     #[test]
     fn tab_completes_most_used_tag() {
         let mut app = sample_app(false);
-        app.handle_key(key(KeyCode::Enter));
-        app.handle_key(key(KeyCode::Char('g')));
+        app.handle_key(key(KeyCode::Char('w')));
         type_text(&mut app, "ro");
         assert_eq!(app.suggestions(), vec!["role:postgres"]);
         app.handle_key(key(KeyCode::Tab));
@@ -997,7 +885,6 @@ pub(crate) mod tests {
                 },
             ),
         ] {
-            app.handle_key(key(KeyCode::Enter));
             app.handle_key(key(KeyCode::Char(letter)));
             type_text(&mut app, text);
             assert_eq!(
@@ -1007,7 +894,6 @@ pub(crate) mod tests {
         }
 
         // Rename starts with the current name; clearing it removes the name.
-        app.handle_key(key(KeyCode::Enter));
         app.handle_key(key(KeyCode::Char('r')));
         assert_eq!(
             app.mode,
@@ -1029,7 +915,6 @@ pub(crate) mod tests {
     #[test]
     fn esc_cancels_input_without_saving() {
         let mut app = sample_app(false);
-        app.handle_key(key(KeyCode::Enter));
         app.handle_key(key(KeyCode::Char('n')));
         type_text(&mut app, "draft");
         assert!(app.handle_key(key(KeyCode::Esc)).is_empty());
@@ -1039,7 +924,6 @@ pub(crate) mod tests {
     #[test]
     fn edit_file_action() {
         let mut app = sample_app(false);
-        app.handle_key(key(KeyCode::Enter));
         assert_eq!(
             app.handle_key(key(KeyCode::Char('e'))),
             vec![Effect::OpenEditor]
@@ -1049,13 +933,11 @@ pub(crate) mod tests {
     #[test]
     fn delete_requires_confirmation() {
         let mut app = sample_app(false);
-        app.handle_key(key(KeyCode::Enter));
         app.handle_key(key(KeyCode::Char('d')));
         assert_eq!(app.mode, Mode::ConfirmDelete);
         assert!(app.handle_key(key(KeyCode::Char('n'))).is_empty());
         assert_eq!(app.status.as_deref(), Some("Delete cancelled"));
 
-        app.handle_key(key(KeyCode::Enter));
         app.handle_key(key(KeyCode::Char('d')));
         assert_eq!(
             app.handle_key(key(KeyCode::Char('y'))),

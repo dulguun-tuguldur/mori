@@ -17,13 +17,11 @@ fn env_with_inventory() -> TestEnv {
 }
 
 #[test]
-fn enter_enter_connects_to_the_selected_host() {
+fn slash_search_then_enter_connects() {
     let env = env_with_inventory();
     let mut tui = env.tui(&[]);
     tui.send("/replica\r");
     tui.wait_for("1 / 4");
-    tui.send("\r");
-    tui.wait_for("c  connect");
     tui.send("\r");
     assert_eq!(tui.wait_exit(), 0);
     assert_eq!(env.ssh_calls(), vec![vec!["10.10.30.12"]]);
@@ -49,8 +47,6 @@ fn pick_prints_the_command_instead_of_connecting() {
     let mut tui = env.tui_shell(&format!("\"$MORI\" pick replica > '{}'", out.display()));
     tui.wait_for("1 / 4");
     tui.send("\r");
-    tui.wait_for("c  connect");
-    tui.send("\r");
     assert_eq!(tui.wait_exit(), 0);
     assert_eq!(
         std::fs::read_to_string(&out).unwrap(),
@@ -75,9 +71,7 @@ fn tagging_in_the_tui_saves_hosts_toml() {
     let mut tui = env.tui(&[]);
     tui.send("/runner\r");
     tui.wait_for("1 / 4");
-    tui.send("\r");
-    tui.wait_for("g  edit tags");
-    tui.send("g");
+    tui.send("w");
     tui.wait_for("tab complete");
     tui.send("project:foo\r");
     tui.wait_for("Saved");
@@ -100,8 +94,6 @@ fn return_mode_comes_back_to_the_list() {
     tui.send("/legacy\r");
     tui.wait_for("1 / 4");
     tui.send("\r");
-    tui.wait_for("c  connect");
-    tui.send("\r");
     // After ssh exits the TUI is back, still filtered, and the host is now recent.
     tui.wait_for("last: just now · 1×");
     tui.press_esc();
@@ -116,8 +108,6 @@ fn tmux_action_opens_a_window_and_keeps_the_tui() {
     let mut tui = env.tui_shell("TMUX=/tmp/tmux-test,1,0 \"$MORI\"");
     tui.send("/runner\r");
     tui.wait_for("1 / 4");
-    tui.send("\r");
-    tui.wait_for("t  open in tmux window");
     tui.send("t");
     tui.wait_for("Opened 1 tmux window");
     tui.press_esc();
@@ -156,8 +146,7 @@ fn editor_changes_are_reloaded() {
     std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let mut tui = env.tui_shell(&format!("EDITOR='{}' \"$MORI\"", editor.display()));
-    tui.send("\r");
-    tui.wait_for("e  edit hosts.toml");
+    tui.wait_for("4 hosts");
     tui.send("e");
     tui.wait_for("Reloaded hosts.toml");
     tui.wait_for("edited-box");
@@ -177,8 +166,6 @@ fn works_when_stdin_is_opened_from_dev_tty() {
         out.display()
     ));
     tui.wait_for("1 / 4");
-    tui.send("\r");
-    tui.wait_for("c  connect");
     tui.send("\r");
     assert_eq!(tui.wait_exit(), 0);
     let picked = std::fs::read_to_string(&out).unwrap();

@@ -53,8 +53,6 @@ fn keybinding_opens_mori_with_the_typed_words_and_runs_the_choice() {
     // Only legacy-ftp matches, so the typed word became the query.
     zsh.wait_for("1 / 4");
     zsh.send("\r");
-    zsh.wait_for("c  connect");
-    zsh.send("\r");
     zsh.wait_until("zsh runs the chosen ssh command", || {
         !env.ssh_calls().is_empty()
     });
