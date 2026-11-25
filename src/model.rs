@@ -60,6 +60,15 @@ impl Host {
         }
     }
 
+    /// Creates a hand-added host with a fresh unique id and no source data.
+    pub fn with_address(address: &str) -> Host {
+        Host {
+            id: ulid::Ulid::generate().to_string(),
+            address: Some(address.to_string()),
+            ..Host::default()
+        }
+    }
+
     /// Sources in lookup order: the preferred one first, then the rest alphabetically.
     fn sources_preferring(&self, preferred: &'static str) -> impl Iterator<Item = &SourceData> {
         self.src.get(preferred).into_iter().chain(
@@ -98,7 +107,10 @@ impl Host {
         if let Some(name) = self.src.values().find_map(|s| s.name.as_deref()) {
             return name.to_string();
         }
-        self.ip().unwrap_or(&self.id).to_string()
+        self.ip()
+            .or(self.address.as_deref())
+            .unwrap_or(&self.id)
+            .to_string()
     }
 
     /// User tags followed by source tags, without duplicates.
@@ -119,6 +131,48 @@ impl Host {
     /// A host is gone when any source that used to list it no longer does.
     pub fn is_gone(&self) -> bool {
         self.src.values().any(|s| s.missing_since.is_some())
+    }
+}
+
+/// Where to ssh, as typed by a user: `[user@]host[:port]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Destination {
+    pub user: Option<String>,
+    pub host: String,
+    pub port: Option<u16>,
+}
+
+/// Parses `[user@]host[:port]`. A host with more than one colon is a bare IPv6
+/// address and never carries a port.
+pub fn parse_destination(text: &str) -> Result<Destination, String> {
+    let text = text.trim();
+    if text.contains(char::is_whitespace) {
+        return Err("Address cannot contain spaces".into());
+    }
+    let (user, rest) = match text.split_once('@') {
+        Some(("", _)) => return Err("User before @ is empty".into()),
+        Some((user, rest)) => (Some(user.to_string()), rest),
+        None => (None, text),
+    };
+    let (host, port) = match rest.split_once(':') {
+        Some((host, port)) if !port.contains(':') => (host, Some(parse_port(port)?)),
+        _ => (rest, None),
+    };
+    if host.is_empty() {
+        return Err("Address is required".into());
+    }
+    Ok(Destination {
+        user,
+        host: host.to_string(),
+        port,
+    })
+}
+
+/// Parses an ssh port, 1 to 65535.
+pub fn parse_port(text: &str) -> Result<u16, String> {
+    match text.trim().parse::<u16>() {
+        Ok(port) if port > 0 => Ok(port),
+        _ => Err("Port must be a number from 1 to 65535".into()),
     }
 }
 
@@ -298,6 +352,79 @@ mod tests {
         assert!(!host.is_gone());
         host.src.get_mut("netbox").unwrap().missing_since = Some(Utc::now());
         assert!(host.is_gone());
+    }
+
+    #[test]
+    fn display_name_falls_back_to_address_before_id() {
+        let mut host = host_with(vec![]);
+        host.address = Some("10.0.0.7".into());
+        assert_eq!(host.display_name(&[]), "10.0.0.7");
+    }
+
+    #[test]
+    fn with_address_generates_unique_ids() {
+        let a = Host::with_address("10.0.0.1");
+        let b = Host::with_address("10.0.0.1");
+        assert_ne!(a.id, b.id);
+        assert_eq!(a.address.as_deref(), Some("10.0.0.1"));
+        assert!(a.src.is_empty());
+    }
+
+    fn destination(user: Option<&str>, host: &str, port: Option<u16>) -> Destination {
+        Destination {
+            user: user.map(String::from),
+            host: host.to_string(),
+            port,
+        }
+    }
+
+    #[test]
+    fn parse_destination_accepts_user_host_and_port() {
+        assert_eq!(
+            parse_destination("10.0.0.5"),
+            Ok(destination(None, "10.0.0.5", None))
+        );
+        assert_eq!(
+            parse_destination(" root@db1.lan:2222 "),
+            Ok(destination(Some("root"), "db1.lan", Some(2222)))
+        );
+        assert_eq!(
+            parse_destination("deploy@db1"),
+            Ok(destination(Some("deploy"), "db1", None))
+        );
+    }
+
+    #[test]
+    fn parse_destination_leaves_bare_ipv6_whole() {
+        assert_eq!(
+            parse_destination("fe80::1"),
+            Ok(destination(None, "fe80::1", None))
+        );
+    }
+
+    #[test]
+    fn parse_destination_rejects_bad_input() {
+        assert_eq!(parse_destination("  "), Err("Address is required".into()));
+        assert_eq!(
+            parse_destination("@db1"),
+            Err("User before @ is empty".into())
+        );
+        assert_eq!(
+            parse_destination("root@"),
+            Err("Address is required".into())
+        );
+        assert_eq!(
+            parse_destination("db1:ssh"),
+            Err("Port must be a number from 1 to 65535".into())
+        );
+        assert_eq!(
+            parse_destination("db1:0"),
+            Err("Port must be a number from 1 to 65535".into())
+        );
+        assert_eq!(
+            parse_destination("db 1"),
+            Err("Address cannot contain spaces".into())
+        );
     }
 
     #[test]

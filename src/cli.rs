@@ -10,11 +10,11 @@ use chrono::{DateTime, Utc};
 use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::config::{Config, LaunchMode, Paths};
-use crate::edit::Edit;
+use crate::edit::{Edit, save_edit};
 use crate::history::History;
 use crate::import::{merge, parse, report};
 use crate::launch::{exec_ssh, in_tmux, open_tmux_window, ssh_args, ssh_binary};
-use crate::model::Host;
+use crate::model::{Host, parse_destination};
 use crate::prune;
 use crate::search::{MatchMode, Query, parse_query, search};
 use crate::shell_init;
@@ -41,6 +41,23 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Add a host by hand
+    Add {
+        /// Where to ssh: [user@]host[:port]
+        destination: String,
+        /// Display name
+        #[arg(long)]
+        name: Option<String>,
+        /// ssh user; overrides user@ in the destination
+        #[arg(long)]
+        user: Option<String>,
+        /// ssh port; overrides :port in the destination
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        port: Option<u16>,
+        /// Tag to add; repeat for several
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+    },
     /// Import hosts from a CSV or JSON file
     Import {
         file: PathBuf,
@@ -123,6 +140,13 @@ pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     };
 
     match cli.command {
+        Some(Command::Add {
+            destination,
+            name,
+            user,
+            port,
+            tags,
+        }) => add(&env, &destination, name, user, port, tags),
         Some(Command::Import {
             file,
             source,
@@ -196,6 +220,26 @@ fn import(
 }
 
 /// Copies the current hosts.toml to hosts.toml.bak, then writes the in-memory inventory.
+fn add(
+    env: &Env,
+    destination: &str,
+    name: Option<String>,
+    user: Option<String>,
+    port: Option<u16>,
+    tags: Vec<String>,
+) -> anyhow::Result<ExitCode> {
+    let destination = parse_destination(destination).map_err(|message| anyhow!(message))?;
+    let mut host = Host::with_address(&destination.host);
+    host.name = name;
+    host.user = user.or(destination.user);
+    host.port = port.or(destination.port);
+    host.tags = tags;
+    let shown = host.display_name(&env.config.strip_domains);
+    save_edit(&env.paths.hosts_file(), &env.inventory, &Edit::Add { host })?;
+    println!("Added {shown}");
+    Ok(ExitCode::SUCCESS)
+}
+
 fn backup_and_save(env: &Env) -> anyhow::Result<()> {
     let hosts_file = env.paths.hosts_file();
     if hosts_file.exists() {

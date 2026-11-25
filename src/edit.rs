@@ -1,4 +1,4 @@
-// ABOUTME: User edits to the inventory (tags, note, name, address, delete) as data.
+// ABOUTME: User edits to the inventory (add, tags, note, name, address, delete) as data.
 // ABOUTME: Edits are re-applied to a fresh copy of hosts.toml so outside changes survive.
 
 use std::path::Path;
@@ -8,6 +8,10 @@ use crate::store::Inventory;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Edit {
+    /// Adds a hand-entered host.
+    Add {
+        host: Host,
+    },
     /// Replaces one host's user tags.
     SetTags {
         id: String,
@@ -37,12 +41,19 @@ pub enum Edit {
 }
 
 impl Edit {
-    /// Applies the edit. Hosts that no longer exist are skipped.
+    /// Applies the edit. Hosts that no longer exist are skipped; an add whose id exists is too.
     pub fn apply(&self, hosts: &mut Vec<Host>) {
         let find = |hosts: &mut Vec<Host>, id: &str| -> Option<usize> {
             hosts.iter().position(|h| h.id == id)
         };
         match self {
+            Edit::Add { host } => {
+                if find(hosts, &host.id).is_none() {
+                    let mut host = host.clone();
+                    host.tags = dedup(host.tags);
+                    hosts.push(host);
+                }
+            }
             Edit::SetTags { id, tags } => {
                 if let Some(i) = find(hosts, id) {
                     hosts[i].tags = dedup(tags.clone());
@@ -192,6 +203,17 @@ mod tests {
         .apply(&mut hosts);
         assert_eq!(hosts.len(), 1);
         assert_eq!(hosts[0].id, "B");
+    }
+
+    #[test]
+    fn add_appends_the_host_once_with_unique_tags() {
+        let mut hosts = vec![host("A", &[])];
+        let add = Edit::Add {
+            host: host("B", &["ci", "ci"]),
+        };
+        add.apply(&mut hosts);
+        add.apply(&mut hosts);
+        assert_eq!(hosts, vec![host("A", &[]), host("B", &["ci"])]);
     }
 
     #[test]

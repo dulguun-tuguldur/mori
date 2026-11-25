@@ -25,8 +25,8 @@ ProxyJump, ControlMaster, and known_hosts behavior all keep working.
 │ 10.10.30.12 · vsphere · 1× · last 2h ago          │
 │ note: streaming replica of pg-main-1              │
 ╰───────────────────────────────────────────────────╯
- [Host] ⏎ connect • Space mark • / search • ? help • q quit
- [Edit] w tags • n note • r rename • a address • e edit hosts.toml • d delete
+ [Host] ⏎ connect • Space mark • a add • / search • ? help • q quit
+ [Edit] w tags • n note • r rename • p address • e edit hosts.toml • d delete
 ```
 
 ## Install
@@ -49,6 +49,8 @@ mori <query…>                  # exactly one match → connect; else TUI prefi
 mori -                         # reconnect to the most recently used host
 mori list [<query…>] [--json]  # print matches, for scripting
 mori pick [<query…>]           # TUI; prints the chosen ssh command instead of running it
+mori add [user@]host[:port] [--name <n>] [--user <u>] [--port <p>] [--tag <t>…]
+                               # add a host by hand
 ```
 
 Press `/`, type a couple letters of a name, role, project, or IP, then `⏎ ⏎`: the first
@@ -117,10 +119,11 @@ The TUI opens in list mode.
 | `⏎` | Connect using `launch_mode` (marked hosts open as tmux windows) |
 | `Space` `Tab` | Toggle mark on the current host |
 | `t` | Connect in a new tmux window (only inside tmux, single host) |
+| `a` | Add a host: address (`[user@]host[:port]`), name, user, port, tags; `Tab` moves between fields |
 | `w` | Edit tags (`+add -remove` when several hosts are marked) |
 | `n` | Edit note (single host) |
 | `r` | Rename (single host) |
-| `a` | Set address override (single host) |
+| `p` | Set address override (single host) |
 | `e` | Open `hosts.toml` in `$EDITOR`, reload on exit |
 | `d` | Delete host(s), with confirmation |
 | `/` | Search mode |

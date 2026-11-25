@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Cell, Clear, Padding, Paragraph, Row, Table};
 
 use crate::model::Host;
-use crate::tui::app::{App, Field, Mode};
+use crate::tui::app::{AddForm, App, Field, Mode};
 use crate::tui::theme;
 
 /// Below this height the detail box is hidden.
@@ -76,6 +76,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     match &app.mode {
         Mode::List | Mode::Search => {}
         Mode::Input { field, text } => render_input(frame, area, app, *field, text),
+        Mode::Add(form) => render_add(frame, area, form),
         Mode::ConfirmDelete => render_confirm(frame, area, app),
         Mode::Help => render_help(frame, area),
     }
@@ -321,6 +322,7 @@ fn keybar(app: &App) -> Vec<KeyGroup> {
             }
             host.extend([
                 ("Space", "mark"),
+                ("a", "add"),
                 ("/", "search"),
                 ("?", "help"),
                 ("q", "quit"),
@@ -329,7 +331,7 @@ fn keybar(app: &App) -> Vec<KeyGroup> {
                 ("w", "tags"),
                 ("n", "note"),
                 ("r", "rename"),
-                ("a", "address"),
+                ("p", "address"),
                 ("e", "edit hosts.toml"),
                 ("d", "delete"),
             ];
@@ -351,6 +353,10 @@ fn keybar(app: &App) -> Vec<KeyGroup> {
             vec![("⏎", "save"), ("Tab", "complete"), ("Esc", "cancel")],
         )],
         Mode::Input { .. } => vec![("Edit", vec![("⏎", "save"), ("Esc", "cancel")])],
+        Mode::Add(_) => vec![(
+            "Add",
+            vec![("⏎", "save"), ("Tab", "next field"), ("Esc", "cancel")],
+        )],
         Mode::ConfirmDelete => vec![("Delete", vec![("y", "delete"), ("any other key", "cancel")])],
         Mode::Help => vec![("Help", vec![("any key", "close")])],
     }
@@ -435,6 +441,28 @@ fn render_input(frame: &mut Frame, area: Rect, app: &App, field: Field, text: &s
     popup(frame, area, &targets_title(app), lines, 50);
 }
 
+fn render_add(frame: &mut Frame, area: Rect, form: &AddForm) {
+    let mut lines: Vec<Line> = AddForm::LABELS
+        .iter()
+        .zip(&form.values)
+        .enumerate()
+        .map(|(index, (label, value))| {
+            let value = if index == form.focus {
+                format!("> {value}█")
+            } else {
+                format!("  {value}")
+            };
+            Line::from(vec![
+                Span::styled(format!("{label:<9}"), theme::DIM),
+                Span::raw(value),
+            ])
+        })
+        .collect();
+    lines.push(Line::raw(""));
+    lines.push(Line::styled("address takes [user@]host[:port]", theme::DIM));
+    popup(frame, area, "Add host", lines, 50);
+}
+
 fn render_confirm(frame: &mut Frame, area: Rect, app: &App) {
     let count = app.targets().len();
     let what = if count == 1 {
@@ -452,7 +480,7 @@ const HELP: &[&str] = &[
     "  j k ↑ ↓     move            g G      first, last",
     "  ^d ^u       half page       ⏎        connect",
     "  Space Tab   mark            t        tmux window",
-    "  w  tags   n  note   r  rename   a  address",
+    "  a  add   w  tags   n  note   r  rename   p  address",
     "  e  edit hosts.toml   d  delete   q  quit",
     "  /  search   ?  help   Esc  clear filter, then quit",
     "Search",
@@ -578,8 +606,8 @@ mod tests {
             inside("10.10.20.31 · vsphere · 1× · last just now", W),
             inside("note: —", W),
             bottom(W),
-            " [Host] ⏎ connect • Space mark • / search • ? help • q quit".to_string(),
-            " [Edit] w tags • n note • r rename • a address • e edit hosts.toml • d delete"
+            " [Host] ⏎ connect • Space mark • a add • / search • ? help • q quit".to_string(),
+            " [Edit] w tags • n note • r rename • p address • e edit hosts.toml • d delete"
                 .to_string(),
         ]);
         assert_eq!(screen(&app, W, 20), expected);
@@ -757,7 +785,7 @@ mod tests {
     fn keybar_shows_tmux_only_inside_tmux() {
         assert_eq!(
             screen(&sample_app(true), W, 20)[18],
-            " [Host] ⏎ connect • t tmux • Space mark • / search • ? help • q quit"
+            " [Host] ⏎ connect • t tmux • Space mark • a add • / search • ? help • q quit"
         );
         assert!(!screen(&sample_app(false), W, 20)[18].contains("tmux"));
     }
@@ -821,6 +849,32 @@ mod tests {
         let text = screen(&app, W, 20).join("\n");
         assert!(text.contains("╭ 2 hosts ─"), "{text}");
         assert!(text.contains("tags: +add -remove"), "{text}");
+    }
+
+    #[test]
+    fn add_form_shows_every_field_and_marks_the_focused_one() {
+        let mut app = sample_app(false);
+        app.handle_key(key(KeyCode::Char('a')));
+        type_text(&mut app, "root@10.0.0.9");
+        app.handle_key(key(KeyCode::Tab));
+        type_text(&mut app, "db9");
+        let terminal = draw(&app, W, 20);
+        let buffer = terminal.backend().buffer();
+        let rows = lines(buffer);
+        let text = rows.join("\n");
+        assert!(text.contains("╭ Add host ─"), "{text}");
+        let address = rows
+            .iter()
+            .position(|r| r.contains("address    root@10.0.0.9"))
+            .unwrap_or_else(|| panic!("{text}"));
+        assert!(rows[address + 1].contains("name     > db9█"), "{text}");
+        assert!(rows[address + 2].contains("user"), "{text}");
+        assert!(rows[address + 3].contains("port"), "{text}");
+        assert!(rows[address + 4].contains("tags"), "{text}");
+        assert!(text.contains("address takes [user@]host[:port]"), "{text}");
+        let (x, y) = find(buffer, "user");
+        assert_eq!(buffer[(x, y)].fg, Color::DarkGray, "labels are dim");
+        assert_eq!(rows[18], " [Add] ⏎ save • Tab next field • Esc cancel");
     }
 
     #[test]

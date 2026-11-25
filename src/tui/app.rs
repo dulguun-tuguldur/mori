@@ -6,7 +6,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::edit::Edit;
 use crate::history::History;
-use crate::model::Host;
+use crate::model::{Host, parse_destination, parse_port};
 use crate::search::{parse_query, search};
 use crate::store::Inventory;
 use crate::tags;
@@ -41,6 +41,47 @@ pub enum Field {
     Address,
 }
 
+/// Values typed into the add-host form, one per `AddForm::LABELS` entry.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AddForm {
+    pub values: [String; 5],
+    /// Index of the field being typed into.
+    pub focus: usize,
+}
+
+impl AddForm {
+    /// Field labels, in the order Tab visits them.
+    pub const LABELS: [&'static str; 5] = ["address", "name", "user", "port", "tags"];
+    const ADDRESS: usize = 0;
+    const NAME: usize = 1;
+    const USER: usize = 2;
+    const PORT: usize = 3;
+    const TAGS: usize = 4;
+
+    fn move_focus(&mut self, delta: isize) {
+        let count = Self::LABELS.len() as isize;
+        self.focus = (self.focus as isize + delta).rem_euclid(count) as usize;
+    }
+
+    /// Builds the host, or says what is wrong. The address may carry `user@` and
+    /// `:port`; the user and port fields win when filled in.
+    fn to_host(&self) -> Result<Host, String> {
+        let destination = parse_destination(&self.values[Self::ADDRESS])?;
+        let value =
+            |index: usize| Some(self.values[index].trim().to_string()).filter(|v| !v.is_empty());
+        let port = match value(Self::PORT) {
+            Some(port) => Some(parse_port(&port)?),
+            None => destination.port,
+        };
+        let mut host = Host::with_address(&destination.host);
+        host.name = value(Self::NAME);
+        host.user = value(Self::USER).or(destination.user);
+        host.port = port;
+        host.tags = tags::parse_list(&self.values[Self::TAGS]);
+        Ok(host)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
     List,
@@ -50,6 +91,8 @@ pub enum Mode {
         field: Field,
         text: String,
     },
+    /// The add-host form; `⏎` saves, `Esc` cancels.
+    Add(AddForm),
     ConfirmDelete,
     Help,
 }
@@ -173,6 +216,7 @@ impl App {
             Mode::List => self.list_key(key),
             Mode::Search => self.search_key(key),
             Mode::Input { field, text } => self.input_key(key, field, text),
+            Mode::Add(form) => self.add_key(key, form),
             Mode::ConfirmDelete => self.confirm_key(key),
             Mode::Help => {
                 self.mode = Mode::List;
@@ -212,7 +256,8 @@ impl App {
             KeyCode::Char('w') => self.edit_tags(),
             KeyCode::Char('n') => self.edit_single(Field::Note),
             KeyCode::Char('r') => self.edit_single(Field::Name),
-            KeyCode::Char('a') => self.edit_single(Field::Address),
+            KeyCode::Char('a') => self.mode = Mode::Add(AddForm::default()),
+            KeyCode::Char('p') => self.edit_single(Field::Address),
             KeyCode::Char('e') => return vec![Effect::OpenEditor],
             KeyCode::Char('d') if !self.targets().is_empty() => {
                 self.mode = Mode::ConfirmDelete;
@@ -246,6 +291,16 @@ impl App {
             _ => {}
         }
         Vec::new()
+    }
+
+    /// Puts the cursor on host `id`, clearing the filter first if it hides that host.
+    pub fn select(&mut self, id: &str) {
+        if !self.results.iter().any(|r| r == id) && !self.query.is_empty() {
+            self.set_query(String::new());
+        }
+        if let Some(index) = self.results.iter().position(|r| r == id) {
+            self.cursor = index;
+        }
     }
 
     fn set_query(&mut self, query: String) {
@@ -313,7 +368,7 @@ impl App {
         };
     }
 
-    /// `n`, `r`, `a`: edits one field of a single host, starting from its current value.
+    /// `n`, `r`, `p`: edits one field of a single host, starting from its current value.
     fn edit_single(&mut self, field: Field) {
         let targets = self.targets();
         let id = match targets.as_slice() {
@@ -376,6 +431,33 @@ impl App {
             _ => {}
         }
         self.mode = Mode::Input { field, text };
+        Vec::new()
+    }
+
+    fn add_key(&mut self, key: KeyEvent, mut form: AddForm) -> Vec<Effect> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => {
+                self.mode = Mode::List;
+                return Vec::new();
+            }
+            KeyCode::Enter => match form.to_host() {
+                Ok(host) => {
+                    self.mode = Mode::List;
+                    return vec![Effect::Save(Edit::Add { host })];
+                }
+                Err(message) => self.set_status(message),
+            },
+            KeyCode::Tab | KeyCode::Down => form.move_focus(1),
+            KeyCode::BackTab | KeyCode::Up => form.move_focus(-1),
+            KeyCode::Backspace => {
+                form.values[form.focus].pop();
+            }
+            KeyCode::Char('u') if ctrl => form.values[form.focus].clear(),
+            KeyCode::Char(c) if !ctrl => form.values[form.focus].push(c),
+            _ => {}
+        }
+        self.mode = Mode::Add(form);
         Vec::new()
     }
 
@@ -591,7 +673,7 @@ pub(crate) mod tests {
         let mut app = sample_app(false);
         app.handle_key(key(KeyCode::Tab));
         app.handle_key(key(KeyCode::Tab));
-        for letter in ['n', 'r', 'a'] {
+        for letter in ['n', 'r', 'p'] {
             assert!(app.handle_key(key(KeyCode::Char(letter))).is_empty());
             assert_eq!(app.mode, Mode::List);
             assert_eq!(app.status.as_deref(), Some("Needs a single host"));
@@ -602,7 +684,7 @@ pub(crate) mod tests {
     fn host_actions_do_nothing_without_hosts() {
         let mut app = sample_app(true);
         search(&mut app, "zzzz");
-        for letter in ['t', 'w', 'n', 'r', 'a', 'd'] {
+        for letter in ['t', 'w', 'n', 'r', 'p', 'd'] {
             assert!(app.handle_key(key(KeyCode::Char(letter))).is_empty());
             assert_eq!(app.mode, Mode::List);
             assert_eq!(app.status, None);
@@ -877,7 +959,7 @@ pub(crate) mod tests {
                 },
             ),
             (
-                'a',
+                'p',
                 "192.168.1.5",
                 Edit::SetAddress {
                     id: "3".into(),
@@ -910,6 +992,151 @@ pub(crate) mod tests {
                 name: None
             })]
         );
+    }
+
+    fn add_form(focus: usize, values: [&str; 5]) -> Mode {
+        Mode::Add(AddForm {
+            values: values.map(String::from),
+            focus,
+        })
+    }
+
+    /// The host an `Effect::Save(Edit::Add)` would add.
+    fn added_host(effects: Vec<Effect>) -> Host {
+        match effects.as_slice() {
+            [Effect::Save(Edit::Add { host })] => host.clone(),
+            other => panic!("expected one add, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_opens_the_add_form_even_without_hosts() {
+        let mut app = sample_app(false);
+        search(&mut app, "zzzz");
+        assert!(app.handle_key(key(KeyCode::Char('a'))).is_empty());
+        assert_eq!(app.mode, add_form(0, ["", "", "", "", ""]));
+    }
+
+    #[test]
+    fn add_form_types_into_the_focused_field_and_cycles() {
+        let mut app = sample_app(false);
+        app.handle_key(key(KeyCode::Char('a')));
+        type_text(&mut app, "10.0.0.9q");
+        app.handle_key(key(KeyCode::Backspace));
+        app.handle_key(key(KeyCode::Tab));
+        type_text(&mut app, "db9");
+        app.handle_key(key(KeyCode::Down));
+        assert_eq!(app.mode, add_form(2, ["10.0.0.9", "db9", "", "", ""]));
+        app.handle_key(key(KeyCode::Up));
+        app.handle_key(ctrl('u'));
+        assert_eq!(app.mode, add_form(1, ["10.0.0.9", "", "", "", ""]));
+        app.handle_key(key(KeyCode::BackTab));
+        app.handle_key(key(KeyCode::BackTab));
+        assert_eq!(app.mode, add_form(4, ["10.0.0.9", "", "", "", ""]), "wraps");
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.mode, add_form(0, ["10.0.0.9", "", "", "", ""]), "wraps");
+    }
+
+    #[test]
+    fn add_form_saves_a_host() {
+        let mut app = sample_app(false);
+        app.handle_key(key(KeyCode::Char('a')));
+        for (index, text) in ["10.0.0.9", "db9", "deploy", "2222", "env:dev ci"]
+            .iter()
+            .enumerate()
+        {
+            if index > 0 {
+                app.handle_key(key(KeyCode::Tab));
+            }
+            type_text(&mut app, text);
+        }
+        let host = added_host(app.handle_key(key(KeyCode::Enter)));
+        assert!(!host.id.is_empty());
+        assert_eq!(
+            host,
+            Host {
+                id: host.id.clone(),
+                name: Some("db9".into()),
+                tags: vec!["env:dev".into(), "ci".into()],
+                address: Some("10.0.0.9".into()),
+                user: Some("deploy".into()),
+                port: Some(2222),
+                ..Host::default()
+            }
+        );
+        assert_eq!(app.mode, Mode::List);
+    }
+
+    #[test]
+    fn add_form_reads_user_and_port_from_the_address() {
+        let mut app = sample_app(false);
+        app.handle_key(key(KeyCode::Char('a')));
+        type_text(&mut app, "root@db9.lan:2200");
+        let host = added_host(app.handle_key(key(KeyCode::Enter)));
+        assert_eq!(host.address.as_deref(), Some("db9.lan"));
+        assert_eq!(host.user.as_deref(), Some("root"));
+        assert_eq!(host.port, Some(2200));
+        assert_eq!(host.name, None);
+        assert!(host.tags.is_empty());
+
+        // Filled-in user and port fields win over the address.
+        app.handle_key(key(KeyCode::Char('a')));
+        type_text(&mut app, "root@db9.lan:2200");
+        app.handle_key(key(KeyCode::Tab));
+        app.handle_key(key(KeyCode::Tab));
+        type_text(&mut app, "admin");
+        app.handle_key(key(KeyCode::Tab));
+        type_text(&mut app, "22");
+        let host = added_host(app.handle_key(key(KeyCode::Enter)));
+        assert_eq!(host.user.as_deref(), Some("admin"));
+        assert_eq!(host.port, Some(22));
+    }
+
+    #[test]
+    fn add_form_reports_errors_and_stays_open() {
+        let mut app = sample_app(false);
+        app.handle_key(key(KeyCode::Char('a')));
+        assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
+        assert_eq!(app.status.as_deref(), Some("Address is required"));
+        assert_eq!(app.mode, add_form(0, ["", "", "", "", ""]));
+
+        type_text(&mut app, "db9");
+        for _ in 0..3 {
+            app.handle_key(key(KeyCode::Tab));
+        }
+        type_text(&mut app, "ssh");
+        assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
+        assert_eq!(
+            app.status.as_deref(),
+            Some("Port must be a number from 1 to 65535")
+        );
+        assert_eq!(app.mode, add_form(3, ["db9", "", "", "ssh", ""]));
+    }
+
+    #[test]
+    fn esc_cancels_the_add_form() {
+        let mut app = sample_app(false);
+        app.handle_key(key(KeyCode::Char('a')));
+        type_text(&mut app, "db9");
+        assert!(app.handle_key(key(KeyCode::Esc)).is_empty());
+        assert_eq!(app.mode, Mode::List);
+    }
+
+    #[test]
+    fn select_moves_the_cursor_and_clears_a_filter_that_hides_the_host() {
+        let mut app = sample_app(false);
+        app.select("2");
+        assert_eq!(app.current().unwrap().id, "2");
+
+        search(&mut app, "runner");
+        app.select("2");
+        assert_eq!(app.query, "");
+        assert_eq!(app.current().unwrap().id, "2");
+
+        search(&mut app, "pg");
+        app.select("2");
+        assert_eq!(app.query, "pg", "filter kept when the host is visible");
+        assert_eq!(app.current().unwrap().id, "2");
     }
 
     #[test]

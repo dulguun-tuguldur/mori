@@ -1,5 +1,5 @@
 // ABOUTME: End-to-end tests driving the real TUI in a pseudo-terminal.
-// ABOUTME: Covers connect (exec/return/tmux), pick, tagging, $EDITOR reload, and prefiltering.
+// ABOUTME: Covers connect (exec/return/tmux), pick, adding, tagging, $EDITOR reload, and prefiltering.
 
 mod common;
 
@@ -90,6 +90,29 @@ fn tagging_in_the_tui_saves_hosts_toml() {
         "{}",
         env.hosts_toml()
     );
+}
+
+#[test]
+fn adding_a_host_saves_it_and_puts_the_cursor_on_it() {
+    let env = env_with_inventory();
+    let mut tui = env.tui(&[]);
+    tui.send("/runner\r");
+    tui.wait_for("Hosts 1/4");
+    tui.send("a");
+    tui.wait_for("Add host");
+    tui.send("deploy@10.9.9.9:2222\tbastion-2\r");
+    tui.wait_for("Saved");
+    // The filter hid the new host, so it was cleared to show it.
+    tui.wait_for("Hosts 5/5");
+    tui.send("\r");
+    assert_eq!(tui.wait_exit(), 0);
+    assert_eq!(
+        env.ssh_calls(),
+        vec![vec!["-l", "deploy", "-p", "2222", "10.9.9.9"]]
+    );
+    let hosts = env.hosts_toml();
+    assert!(hosts.contains("name = \"bastion-2\""), "{hosts}");
+    assert!(hosts.contains("address = \"10.9.9.9\""), "{hosts}");
 }
 
 #[test]

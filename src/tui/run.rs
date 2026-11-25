@@ -162,6 +162,9 @@ fn save(app: &mut App, ctx: &Context, edit: &Edit) {
                 "Saved"
             };
             app.replace_inventory(saved.inventory);
+            if let Edit::Add { host } = edit {
+                app.select(&host.id);
+            }
             app.set_status(message);
         }
         Err(err) => app.set_status(format!("Not saved: {err:#}")),
