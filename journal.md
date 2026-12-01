@@ -17,3 +17,9 @@ Mr. D noticed hosts could only arrive by import or by hand-editing hosts.toml. A
 address override to `p` — the cost of one-letter keybindings is that the good letters
 are already spoken for. Hand-added hosts have no source, so display_name had to learn
 to fall back to the address before the ULID; nobody wants to ssh into 01K4….
+
+## 2026-12-01
+Mr. D asked how Linux users install mori. No hand-rolled script: cargo-dist already
+writes one, we had simply never asked for it. Turned on the shell installer and static
+musl targets. Ran the suite in an OrbStack Debian box first — every red test was a
+missing tool (zsh, jq), not a portability bug. /dev/tty and XDG paths held up.

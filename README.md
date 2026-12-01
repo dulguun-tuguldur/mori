@@ -31,6 +31,14 @@ ProxyJump, ControlMaster, and known_hosts behavior all keep working.
 
 ## Install
 
+macOS and Linux (x86_64, arm64), prebuilt binary:
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/dulguun-tuguldur/mori/releases/latest/download/mori-installer.sh | sh
+```
+
+Or with Homebrew (macOS, Linux):
+
 ```bash
 brew install dulguun-tuguldur/tap/mori
 ```

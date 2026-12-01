@@ -1,6 +1,7 @@
 # Releasing
 
-mori ships as prebuilt macOS binaries (via GitHub Releases) and a Homebrew formula,
+mori ships as prebuilt macOS and Linux binaries (via GitHub Releases), a `curl | sh`
+installer (`mori-installer.sh`), and a Homebrew formula,
 built by [`cargo-dist`](https://github.com/axodotdev/cargo-dist) and cut by
 [`cargo-release`](https://github.com/crate-ci/cargo-release). There's no crates.io
 publish (`publish = false` in `Cargo.toml`).
@@ -29,8 +30,10 @@ cargo install cargo-dist --version 0.32.0   # match dist-workspace.toml's cargo-
 
 3. The tag push triggers `.github/workflows/release.yml`, which:
    - `plan` — computes the release manifest with `dist plan`.
-   - `build-local-artifacts` — builds `aarch64-apple-darwin` and `x86_64-apple-darwin`
-     binaries with `dist build` (macos-14 and macos-13 runners).
+   - `build-local-artifacts` — builds `aarch64-apple-darwin`, `x86_64-apple-darwin`,
+     `aarch64-unknown-linux-musl` and `x86_64-unknown-linux-musl` binaries with
+     `dist build` (macos-14, macos-15-intel, ubuntu-22.04-arm and ubuntu-22.04 runners).
+     The Linux builds are static musl binaries, so they run on any distro's libc.
    - `host` — uploads artifacts and creates a draft GitHub Release with `dist host`.
    - `publish-homebrew` — pushes the updated formula to
      `dulguun-tuguldur/homebrew-tap` with `dist host --steps=publish-homebrew`.
@@ -38,7 +41,7 @@ cargo install cargo-dist --version 0.32.0   # match dist-workspace.toml's cargo-
 
 4. Watch the run in the Actions tab. When `announce` finishes, the release is live:
    `brew install dulguun-tuguldur/tap/mori` picks up the new formula, and the binaries
-   are attached to the GitHub Release for `v<version>`.
+   and `mori-installer.sh` are attached to the GitHub Release for `v<version>`.
 
 Every PR also runs the `plan` job (`pr-run-mode = "plan"` in `dist-workspace.toml`), so
 release-plan drift shows up before merge without doing a real build.
