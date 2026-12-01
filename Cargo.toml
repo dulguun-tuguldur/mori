@@ -2,6 +2,9 @@
 name = "mori"
 version = "0.1.0"
 edition = "2024"
+description = "Terminal SSH host launcher with fuzzy search and frecency ranking"
+homepage = "https://github.com/dulguun-tuguldur/mori"
+repository = "https://github.com/dulguun-tuguldur/mori"
 
 [dependencies]
 anyhow = "1"
@@ -23,3 +26,13 @@ expectrl = "0.9"
 predicates = "3"
 tempfile = "3"
 vt100 = "0.16"
+
+[package.metadata.release]
+publish = false            # no crates.io
+push = true
+allow-branch = ["main"]
+# default tag-name v{{version}} matches dist's trigger
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
