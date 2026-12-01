@@ -19,3 +19,7 @@ tap = "dulguun-tuguldur/homebrew-tap"
 publish-jobs = ["homebrew"]
 # Whether to install an updater program
 install-updater = false
+
+# Runner overrides for targets whose dist-default runner GitHub has retired
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"

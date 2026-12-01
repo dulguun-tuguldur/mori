@@ -32,7 +32,7 @@ cargo install cargo-dist --version 0.32.0   # match dist-workspace.toml's cargo-
    - `plan` — computes the release manifest with `dist plan`.
    - `build-local-artifacts` — builds `aarch64-apple-darwin`, `x86_64-apple-darwin`,
      `aarch64-unknown-linux-musl` and `x86_64-unknown-linux-musl` binaries with
-     `dist build` (macos-14, macos-15-intel, ubuntu-22.04-arm and ubuntu-22.04 runners).
+     `dist build` (macos-15, macos-15-intel, ubuntu-22.04-arm and ubuntu-22.04 runners).
      The Linux builds are static musl binaries, so they run on any distro's libc.
    - `host` — uploads artifacts and creates a draft GitHub Release with `dist host`.
    - `publish-homebrew` — pushes the updated formula to
